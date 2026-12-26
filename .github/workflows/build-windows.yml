@@ -57,8 +57,11 @@ jobs:
           $proc = Start-Process -FilePath $exe -ArgumentList "--headless", "--port", "18765" -PassThru
           try {
             $ok = $false
-            for ($i = 0; $i -lt 30; $i++) {
+            for ($i = 0; $i -lt 40; $i++) {
               Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) {
+                throw "DigitalKeyboard.exe exited early with code $($proc.ExitCode)"
+              }
               try {
                 $health = Invoke-RestMethod -Uri "http://127.0.0.1:18765/health" -TimeoutSec 2
                 if ($health.status -eq "ok") {
@@ -71,7 +74,7 @@ jobs:
               } catch {}
             }
             if (-not $ok) {
-              throw "DigitalKeyboard.exe failed health/static-UI smoke test"
+              throw "DigitalKeyboard.exe failed health/static-UI smoke test (running: $(-not $proc.HasExited))"
             }
             Write-Host "Smoke test PASSED: DigitalKeyboard.exe served /health and embedded web/out UI!"
           } finally {

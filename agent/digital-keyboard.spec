@@ -33,6 +33,7 @@ hiddenimports = [
     "websockets",
     "websockets.legacy",
     "websockets.legacy.server",
+    "anyio._backends._asyncio",
     "pynput.keyboard._win32",
     "pynput.mouse._win32",
     "PIL._tkinter_finder",

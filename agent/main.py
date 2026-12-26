@@ -605,13 +605,21 @@ app = create_app(controller)
 
 
 if __name__ == "__main__":
+    _ensure_stdio_for_windowed_exe()
     args = parse_args()
     use_gui = (not args.headless) and _can_launch_gui()
     if use_gui:
         run_with_gui(controller, app, args.host, args.port)
     else:
         print_startup_banner(args.host, args.port, controller.auth.pin)
+        uvicorn_kwargs: dict[str, Any] = {
+            "host": args.host,
+            "port": args.port,
+            "log_level": "info",
+        }
+        if getattr(sys, "frozen", False):
+            uvicorn_kwargs["log_config"] = None
         try:
-            uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+            uvicorn.run(app, **uvicorn_kwargs)
         finally:
             controller.release_all_inputs()
