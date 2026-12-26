@@ -4,6 +4,16 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Digital Keyboard",
   description: "Use your phone as a Wi-Fi keyboard and trackpad for your laptop.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Keyboard",
+  },
 };
 
 export const viewport: Viewport = {

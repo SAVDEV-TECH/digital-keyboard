@@ -1,0 +1,95 @@
+name: Build Windows Executable
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test, lint, and build Next.js static export
+        working-directory: web
+        run: |
+          npm ci
+          node --test lib/textDiff.test.mjs
+          npm run lint
+          npm run build
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: agent/requirements.txt
+
+      - name: Install Python dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r agent/requirements.txt pyinstaller pytest httpx
+
+      - name: Run Python agent tests
+        run: pytest -v agent/tests/test_agent.py
+
+      - name: Build single-file DigitalKeyboard.exe
+        run: pyinstaller --noconfirm --clean agent/digital-keyboard.spec
+
+      - name: Smoke-test packaged DigitalKeyboard.exe
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "dist/DigitalKeyboard.exe"
+          Write-Host "Built executable size:" ((Get-Item $exe).Length / 1MB).ToString("0.00") "MB"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--headless", "--port", "18765" -PassThru
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:18765/health" -TimeoutSec 2
+                if ($health.status -eq "ok") {
+                  $html = (Invoke-WebRequest -Uri "http://127.0.0.1:18765/" -UseBasicParsing -TimeoutSec 2).Content
+                  if ($html -match "Digital Keyboard") {
+                    $ok = $true
+                    break
+                  }
+                }
+              } catch {}
+            }
+            if (-not $ok) {
+              throw "DigitalKeyboard.exe failed health/static-UI smoke test"
+            }
+            Write-Host "Smoke test PASSED: DigitalKeyboard.exe served /health and embedded web/out UI!"
+          } finally {
+            if (-not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force
+            }
+          }
+
+      - name: Upload DigitalKeyboard.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DigitalKeyboard-windows-x64
+          path: dist/DigitalKeyboard.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/DigitalKeyboard.exe

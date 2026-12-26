@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { KeysTab } from "@/components/KeysTab";
+import { PinGate } from "@/components/PinGate";
 import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
 import { TypeTab } from "@/components/TypeTab";
+import type { ModifierKeyName } from "@/lib/protocol";
+import { useAgentSocket } from "@/lib/socket";
+import { useWakeLock } from "@/lib/useWakeLock";
 
 type TabId = "type" | "keys" | "shortcuts" | "trackpad";
 
@@ -15,36 +19,128 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: "trackpad", label: "Trackpad", icon: "⌖" },
 ];
 
+const INITIAL_MODIFIERS: Record<ModifierKeyName, boolean> = {
+  ctrl: false,
+  alt: false,
+  shift: false,
+  win: false,
+};
+
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("type");
+  const [heldModifiers, setHeldModifiers] =
+    useState<Record<ModifierKeyName, boolean>>(INITIAL_MODIFIERS);
+
+  const handleConnectionLost = useCallback(() => {
+    setHeldModifiers(INITIAL_MODIFIERS);
+  }, []);
+
+  const socket = useAgentSocket({ onConnectionLost: handleConnectionLost });
+
+  useWakeLock(socket.status === "connected");
+
+  const toggleModifier = useCallback(
+    (mod: ModifierKeyName) => {
+      setHeldModifiers((prev) => {
+        const nextHeld = !prev[mod];
+        socket.send({
+          type: "key",
+          key: mod,
+          action: nextHeld ? "down" : "up",
+        });
+        return { ...prev, [mod]: nextHeld };
+      });
+    },
+    [socket],
+  );
+
+  const releaseAllModifiers = useCallback(() => {
+    setHeldModifiers((prev) => {
+      (Object.keys(prev) as ModifierKeyName[]).forEach((mod) => {
+        if (prev[mod]) {
+          socket.send({ type: "key", key: mod, action: "up" });
+        }
+      });
+      return INITIAL_MODIFIERS;
+    });
+  }, [socket]);
+
+  // Show PinGate until authenticated (keep main UI visible during brief auto-reconnects)
+  const showController =
+    socket.status === "connected" ||
+    (socket.hasPairedOnce &&
+      (socket.status === "reconnecting" || socket.status === "connecting"));
+
+  if (!showController) {
+    return (
+      <PinGate
+        status={socket.status}
+        authError={socket.authError}
+        attemptsLeft={socket.attemptsLeft}
+        retryAfter={socket.retryAfter}
+        notice={socket.notice}
+        isAuthenticating={socket.isAuthenticating}
+        onSubmitPin={socket.submitPin}
+        onReconnect={socket.reconnect}
+      />
+    );
+  }
+
+  const isConnected = socket.status === "connected";
+  const statusDotClass = isConnected
+    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
+    : "bg-amber-400 animate-pulse";
 
   return (
     <div className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       {/* Top status bar */}
-      <header className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-4 py-3">
-        <div className="flex items-center gap-2.5">
+      <header className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <span
-            aria-hidden="true"
-            className="h-2.5 w-2.5 rounded-full bg-zinc-500"
+            aria-label={isConnected ? "Connected" : "Reconnecting"}
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
           />
-          <h1 className="text-base font-semibold tracking-tight text-zinc-100">
-            Digital Keyboard
-          </h1>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
+              {socket.hostname || "Laptop"}
+            </h1>
+            <p className="text-[11px] text-zinc-400">
+              {isConnected ? "Connected" : "Reconnecting..."}
+            </p>
+          </div>
         </div>
-        <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs font-medium text-zinc-400">
-          Phase 1 · Skeleton
-        </span>
+
+        <button
+          type="button"
+          onClick={socket.disconnect}
+          className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 active:bg-zinc-800"
+        >
+          Disconnect
+        </button>
       </header>
 
       {/* Active tab content */}
       <main className="min-h-0 flex-1 overflow-y-auto p-3">
-        {activeTab === "type" && <TypeTab />}
-        {activeTab === "keys" && <KeysTab />}
-        {activeTab === "shortcuts" && <ShortcutsTab />}
-        {activeTab === "trackpad" && <TrackpadTab />}
+        {activeTab === "type" && (
+          <TypeTab
+            send={socket.send}
+            heldModifiers={heldModifiers}
+            onToggleModifier={toggleModifier}
+          />
+        )}
+        {activeTab === "keys" && (
+          <KeysTab
+            send={socket.send}
+            heldModifiers={heldModifiers}
+            onToggleModifier={toggleModifier}
+            onReleaseAllModifiers={releaseAllModifiers}
+          />
+        )}
+        {activeTab === "shortcuts" && <ShortcutsTab send={socket.send} />}
+        {activeTab === "trackpad" && <TrackpadTab send={socket.send} />}
       </main>
 
-      {/* Bottom tab bar with thumb-friendly touch targets */}
+      {/* Bottom tab bar */}
       <nav
         aria-label="Primary tabs"
         className="grid shrink-0 grid-cols-4 gap-1 border-t border-zinc-800/80 bg-zinc-950 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
