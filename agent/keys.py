@@ -39,6 +39,8 @@ SPECIAL_KEY_NAMES: frozenset[str] = frozenset(
         "media_play_pause",
         "media_next",
         "media_previous",
+        "equal",
+        "minus",
         *(f"f{i}" for i in range(1, 13)),
     }
 )
@@ -220,6 +222,8 @@ def _build_pynput_key_map() -> dict[str, Any]:
         "win": Key.cmd,
         "print_screen": Key.print_screen,
         "caps_lock": Key.caps_lock,
+        "equal": "=",
+        "minus": "-",
     }
     media_attrs = {
         "volume_up": "media_volume_up",

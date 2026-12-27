@@ -26,6 +26,8 @@ export type SpecialKeyName =
   | "media_play_pause"
   | "media_next"
   | "media_previous"
+  | "equal"
+  | "minus"
   | "f1"
   | "f2"
   | "f3"
@@ -67,6 +69,8 @@ export const SPECIAL_KEY_SET: ReadonlySet<string> = new Set<SpecialKeyName>([
   "media_play_pause",
   "media_next",
   "media_previous",
+  "equal",
+  "minus",
   "f1",
   "f2",
   "f3",
@@ -89,6 +93,8 @@ export type MouseButton = "left" | "right" | "middle";
 
 export type MouseClickAction = "click" | "down" | "up";
 
+export type AbsoluteMouseAction = "click" | "double_click" | "right_click" | "move";
+
 export type SystemAction =
   | "lock"
   | "sleep"
@@ -98,7 +104,20 @@ export type SystemAction =
   | "brightness_get"
   | "brightness_up"
   | "brightness_down"
-  | "brightness_set";
+  | "brightness_set"
+  | "privacy_shield";
+
+export type PrivacyShieldMode = "hide_mute" | "lock_mute";
+
+export interface LaptopStatus {
+  battery_percent: number | null;
+  charging: boolean | null;
+  ram_percent: number | null;
+  ram_used_gb: number | null;
+  ram_total_gb: number | null;
+  cpu_percent: number | null;
+  active_window: string;
+}
 
 export type ClientMessage =
   | {
@@ -114,10 +133,20 @@ export type ClientMessage =
   | { type: "backspace"; count: number }
   | { type: "mouse_move"; dx: number; dy: number }
   | { type: "mouse_click"; button: MouseButton; action?: MouseClickAction }
+  | {
+      type: "mouse_abs";
+      x_norm: number;
+      y_norm: number;
+      action?: AbsoluteMouseAction;
+    }
   | { type: "scroll"; dx?: number; dy: number }
   | { type: "clipboard_set"; value: string }
   | { type: "clipboard_get" }
   | { type: "system"; action: SystemAction; value?: number; confirm?: boolean }
+  | { type: "open_url"; url: string }
+  | { type: "launch_app"; app: string }
+  | { type: "status_get" }
+  | { type: "privacy_shield"; mode?: PrivacyShieldMode }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -148,6 +177,8 @@ export type ServerMessage =
       message: string;
       brightness?: number | null;
     }
+  | { type: "launch_result"; ok: boolean; message: string }
+  | ({ type: "laptop_status" } & LaptopStatus)
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";

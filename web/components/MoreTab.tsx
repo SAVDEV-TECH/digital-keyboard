@@ -3,20 +3,28 @@
 import { useState } from "react";
 import { ClipboardPanel } from "@/components/ClipboardPanel";
 import { FilesPanel } from "@/components/FilesPanel";
+import { LaunchPanel } from "@/components/LaunchPanel";
 import { MacrosPanel } from "@/components/MacrosPanel";
 import { MediaPanel } from "@/components/MediaPanel";
 import { NumpadPanel } from "@/components/NumpadPanel";
 import { PresentationPanel } from "@/components/PresentationPanel";
+import { ScreenPanel } from "@/components/ScreenPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
-import type { ClientMessage } from "@/lib/protocol";
+import type { ClientMessage, LaptopStatus } from "@/lib/protocol";
 import type { AppSettings } from "@/lib/settings";
-import type { ClipboardSyncFeedback, SystemFeedback } from "@/lib/socket";
+import type {
+  ClipboardSyncFeedback,
+  LaunchFeedback,
+  SystemFeedback,
+} from "@/lib/socket";
 
 export type MoreSection =
   | "media"
-  | "numpad"
+  | "screen"
   | "files"
+  | "apps"
+  | "numpad"
   | "clipboard"
   | "macros"
   | "present"
@@ -34,6 +42,8 @@ interface MoreTabProps {
   clipboardUpdatedAt: number | null;
   clipboardFeedback: ClipboardSyncFeedback | null;
   systemFeedback: SystemFeedback | null;
+  launchFeedback: LaunchFeedback | null;
+  laptopStatus: LaptopStatus | null;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onForgetSavedSession: () => void;
@@ -41,13 +51,15 @@ interface MoreTabProps {
 
 const SECTIONS: { id: MoreSection; label: string }[] = [
   { id: "media", label: "Media" },
-  { id: "numpad", label: "Numpad" },
+  { id: "screen", label: "Screen" },
   { id: "files", label: "Files" },
-  { id: "clipboard", label: "Clipboard" },
-  { id: "macros", label: "Macros" },
+  { id: "apps", label: "Apps" },
+  { id: "numpad", label: "Num" },
+  { id: "clipboard", label: "Clip" },
+  { id: "macros", label: "Macro" },
   { id: "present", label: "Slides" },
   { id: "system", label: "System" },
-  { id: "settings", label: "Settings" },
+  { id: "settings", label: "Prefs" },
 ];
 
 export function MoreTab({
@@ -61,6 +73,8 @@ export function MoreTab({
   clipboardUpdatedAt,
   clipboardFeedback,
   systemFeedback,
+  launchFeedback,
+  laptopStatus,
   settings,
   onUpdateSettings,
   onForgetSavedSession,
@@ -69,11 +83,11 @@ export function MoreTab({
 
   return (
     <section aria-label="More tools tab" className="flex flex-col gap-3 pb-2">
-      {/* 2x4 sub-navigation pill grid */}
+      {/* 2x5 sub-navigation pill grid */}
       <div
         role="tablist"
         aria-label="More tool sections"
-        className="grid grid-cols-4 gap-1 rounded-2xl border border-zinc-800 bg-zinc-900 p-1"
+        className="grid grid-cols-5 gap-1 rounded-2xl border border-zinc-800 bg-zinc-900 p-1"
       >
         {SECTIONS.map((item) => {
           const active = section === item.id;
@@ -84,7 +98,7 @@ export function MoreTab({
               role="tab"
               aria-selected={active}
               onClick={() => setSection(item.id)}
-              className={`min-h-10 rounded-xl px-1 text-xs font-semibold transition-colors ${
+              className={`min-h-10 rounded-xl px-1 text-[11px] font-semibold transition-colors ${
                 active
                   ? "bg-zinc-800 text-white shadow-sm"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -97,8 +111,14 @@ export function MoreTab({
       </div>
 
       {section === "media" && <MediaPanel send={send} />}
-      {section === "numpad" && <NumpadPanel send={send} />}
+      {section === "screen" && (
+        <ScreenPanel send={send} sessionToken={sessionToken} />
+      )}
       {section === "files" && <FilesPanel sessionToken={sessionToken} />}
+      {section === "apps" && (
+        <LaunchPanel send={send} launchFeedback={launchFeedback} />
+      )}
+      {section === "numpad" && <NumpadPanel send={send} />}
       {section === "clipboard" && (
         <ClipboardPanel
           send={send}
@@ -110,12 +130,17 @@ export function MoreTab({
       {section === "macros" && <MacrosPanel send={send} />}
       {section === "present" && <PresentationPanel send={send} />}
       {section === "system" && (
-        <SystemPanel send={send} systemFeedback={systemFeedback} />
+        <SystemPanel
+          send={send}
+          systemFeedback={systemFeedback}
+          laptopStatus={laptopStatus}
+        />
       )}
       {section === "settings" && (
         <SettingsPanel
           settings={settings}
           onUpdateSettings={onUpdateSettings}
+          sessionToken={sessionToken}
           hostname={hostname}
           deviceName={deviceName}
           isEncrypted={isEncrypted}

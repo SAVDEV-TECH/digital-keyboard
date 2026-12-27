@@ -15,7 +15,10 @@ hiddenimports = [
     "autostart",
     "files",
     "keys",
+    "launcher",
+    "monitor",
     "mouse",
+    "screen",
     "system_ctrl",
     "tls",
     "tray",
@@ -48,6 +51,7 @@ hiddenimports = [
     "pystray",
     "pystray._win32",
     "pystray._util.win32",
+    "PIL.ImageGrab",
     "PIL._tkinter_finder",
 ]
 

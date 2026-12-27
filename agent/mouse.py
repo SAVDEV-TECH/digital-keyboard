@@ -74,6 +74,27 @@ class MouseController:
         backend, _ = self._ensure_backend()
         backend.move(clamped_x, clamped_y)
 
+    def move_to(self, x: int, y: int) -> None:
+        clamped_x = max(0, min(10_000, int(x)))
+        clamped_y = max(0, min(10_000, int(y)))
+        backend, _ = self._ensure_backend()
+        backend.position = (clamped_x, clamped_y)  # type: ignore[attr-defined]
+
+    def click_at(self, x: int, y: int, action: str = "click") -> None:
+        self.move_to(x, y)
+        backend, button_map = self._ensure_backend()
+        normalized = action.strip().lower()
+        if normalized == "move":
+            return
+        if normalized == "click":
+            backend.click(button_map["left"], 1)
+        elif normalized == "double_click":
+            backend.click(button_map["left"], 2)
+        elif normalized == "right_click":
+            backend.click(button_map["right"], 1)
+        else:
+            raise ValueError(f"Unsupported absolute mouse action: {action!r}")
+
     def click(self, button: str = "left", action: str = "click") -> None:
         normalized, resolved = self._resolve_button(button)
         backend, _ = self._ensure_backend()

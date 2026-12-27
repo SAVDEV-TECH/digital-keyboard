@@ -49,18 +49,15 @@ export function PinGate({
   };
 
   const appendDigit = (digit: string) => {
-    if (isLocked || isAuthenticating) return;
+    if (isLocked || isAuthenticating || pin.length >= 6) return;
     if (typeof navigator !== "undefined" && navigator.vibrate) {
       navigator.vibrate(8);
     }
-    setPin((prev) => {
-      if (prev.length >= 6) return prev;
-      const next = prev + digit;
-      if (next.length === 6) {
-        submitCurrentPin(next);
-      }
-      return next;
-    });
+    const next = pin + digit;
+    setPin(next);
+    if (next.length === 6) {
+      submitCurrentPin(next);
+    }
   };
 
   const handleBackspace = () => {

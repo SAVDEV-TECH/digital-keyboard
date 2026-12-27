@@ -1,19 +1,30 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import {
   triggerHaptic,
   type AppSettings,
   type ThemeMode,
 } from "@/lib/settings";
+import { getAgentHttpBaseUrl } from "@/lib/socket";
 
 interface SettingsPanelProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  sessionToken: string | null;
   hostname: string;
   deviceName: string;
   isEncrypted: boolean;
   remembered: boolean;
   onForgetSavedSession: () => void;
+}
+
+interface PairedDeviceItem {
+  id: string;
+  name: string;
+  paired_at: string;
+  last_seen: string;
+  is_current: boolean;
 }
 
 const THEMES: { id: ThemeMode; label: string; desc: string }[] = [
@@ -25,12 +36,103 @@ const THEMES: { id: ThemeMode; label: string; desc: string }[] = [
 export function SettingsPanel({
   settings,
   onUpdateSettings,
+  sessionToken,
   hostname,
   deviceName,
   isEncrypted,
   remembered,
   onForgetSavedSession,
 }: SettingsPanelProps) {
+  const [devices, setDevices] = useState<PairedDeviceItem[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
+  const [localDeviceName, setLocalDeviceName] = useState<string | null>(null);
+
+  const loadDevices = useCallback(async () => {
+    if (!sessionToken) return;
+    setLoadingDevices(true);
+    try {
+      const base = getAgentHttpBaseUrl();
+      const resp = await fetch(`${base}/api/devices`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        cache: "no-store",
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.devices)) {
+          setDevices(data.devices);
+        }
+      }
+    } catch {
+      // Ignore fetch errors
+    } finally {
+      setLoadingDevices(false);
+    }
+  }, [sessionToken]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadDevices();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadDevices]);
+
+  const handleSaveRename = async (deviceId: string) => {
+    const trimmed = renameDraft.trim();
+    if (!sessionToken || !trimmed) return;
+    triggerHaptic(10);
+    try {
+      const base = getAgentHttpBaseUrl();
+      const resp = await fetch(`${base}/api/devices/${encodeURIComponent(deviceId)}/rename`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (resp.ok) {
+        const isSelf = devices.some((d) => d.id === deviceId && d.is_current);
+        if (isSelf) {
+          setLocalDeviceName(trimmed);
+          try {
+            window.localStorage.setItem("digital_keyboard_device_name", trimmed);
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        setEditingId(null);
+        setRenameDraft("");
+        setDeviceNotice(`Renamed device to "${trimmed}".`);
+        void loadDevices();
+      }
+    } catch {
+      setDeviceNotice("Could not rename device.");
+    }
+  };
+
+  const handleRevokeDevice = async (dev: PairedDeviceItem) => {
+    if (!sessionToken) return;
+    triggerHaptic(16);
+    try {
+      const base = getAgentHttpBaseUrl();
+      const resp = await fetch(`${base}/api/devices/${encodeURIComponent(dev.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (resp.ok) {
+        setDeviceNotice(`Removed "${dev.name}" from remembered phones.`);
+        if (!dev.is_current) {
+          void loadDevices();
+        }
+      }
+    } catch {
+      setDeviceNotice("Could not revoke device.");
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3">
       {/* Theme Selector */}
@@ -124,6 +226,102 @@ export function SettingsPanel({
         </label>
       </div>
 
+      {/* Per-Device Remembered Phones Manager */}
+      <div className="flex flex-col gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold tracking-wide text-zinc-400 uppercase">
+            Remembered Phones ({devices.length})
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadDevices()}
+            className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300"
+          >
+            {loadingDevices ? "…" : "↻"}
+          </button>
+        </div>
+
+        {deviceNotice && (
+          <p role="status" className="text-emerald-400">
+            {deviceNotice}
+          </p>
+        )}
+
+        {devices.length === 0 ? (
+          <p className="text-zinc-500">
+            No phones saved on this laptop yet.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {devices.map((dev) => (
+              <li
+                key={dev.id}
+                className="flex flex-col gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 p-2.5"
+              >
+                {editingId === dev.id ? (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={48}
+                      aria-label="New phone name"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveRename(dev.id)}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="rounded-lg border border-zinc-700 px-2 py-1 text-zinc-300"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-zinc-100">
+                        {dev.name}
+                      </span>
+                      {dev.is_current && (
+                        <span className="ml-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                          This phone
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(dev.id);
+                          setRenameDraft(dev.name);
+                        }}
+                        className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeDevice(dev)}
+                        className="rounded-lg border border-red-900/60 bg-red-950/30 px-2 py-1 text-[11px] font-medium text-red-300"
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       {/* Connection & Security Info */}
       <div className="flex flex-col gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 text-xs">
         <span className="font-semibold tracking-wide text-zinc-400 uppercase">
@@ -137,7 +335,9 @@ export function SettingsPanel({
         </div>
         <div className="flex items-center justify-between py-0.5">
           <span className="text-zinc-400">This Phone</span>
-          <span className="font-semibold text-zinc-100">{deviceName}</span>
+          <span className="font-semibold text-zinc-100">
+            {localDeviceName ?? deviceName}
+          </span>
         </div>
         <div className="flex items-center justify-between py-0.5">
           <span className="text-zinc-400">Transport</span>
@@ -149,12 +349,6 @@ export function SettingsPanel({
             {isEncrypted ? "🔒 HTTPS / WSS Encrypted" : "Local Wi-Fi (HTTP)"}
           </span>
         </div>
-        {!isEncrypted && (
-          <p className="text-[11px] text-zinc-400">
-            Tip: Enable &ldquo;Encrypted HTTPS / WSS QR&rdquo; in the laptop window when on
-            shared Wi-Fi.
-          </p>
-        )}
 
         {remembered && (
           <button

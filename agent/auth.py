@@ -234,6 +234,33 @@ class AuthManager:
             return True
         return False
 
+    def rename_device(self, device_id: str, new_name: str) -> PairedDevice | None:
+        """Rename one remembered phone by its ID."""
+        cleaned = _sanitize_device_name(new_name)
+        for idx, dev in enumerate(self._remembered):
+            if dev.id == device_id:
+                updated = PairedDevice(
+                    id=dev.id,
+                    name=cleaned,
+                    token_hash=dev.token_hash,
+                    paired_at=dev.paired_at,
+                    last_seen=dev.last_seen,
+                )
+                self._remembered[idx] = updated
+                self._save_remembered()
+                return updated
+        return None
+
+    def get_device_id_for_token(self, token: str) -> str | None:
+        """Return the remembered device ID matching token, or None if ephemeral/invalid."""
+        if not token:
+            return None
+        candidate_hash = _hash_token(token)
+        for dev in self._remembered:
+            if hmac.compare_digest(candidate_hash, dev.token_hash):
+                return dev.id
+        return None
+
     def forget_all_devices(self) -> int:
         """Forget all remembered phones and clear any active ephemeral session."""
         count = len(self._remembered)

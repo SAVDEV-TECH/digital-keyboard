@@ -8,7 +8,7 @@ import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
 import { TypeTab } from "@/components/TypeTab";
 import type { ModifierKeyName } from "@/lib/protocol";
-import { useAppSettings } from "@/lib/settings";
+import { triggerHaptic, useAppSettings } from "@/lib/settings";
 import { useAgentSocket } from "@/lib/socket";
 import { useWakeLock } from "@/lib/useWakeLock";
 
@@ -102,14 +102,17 @@ export default function HomePage() {
     ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
     : "bg-amber-400 animate-pulse";
 
+  const batteryPct = socket.laptopStatus?.battery_percent ?? null;
+  const batteryCharging = socket.laptopStatus?.charging ?? false;
+
   return (
     <div
       data-theme={settings.theme}
       className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100"
     >
       {/* Top status bar */}
-      <header className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span
             aria-label={isConnected ? "Connected" : "Reconnecting"}
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
@@ -132,6 +135,15 @@ export default function HomePage() {
                   Saved
                 </span>
               )}
+              {batteryPct !== null && (
+                <span
+                  title="Laptop battery"
+                  className="shrink-0 rounded-md bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
+                >
+                  {batteryCharging ? "⚡" : "🔋"}
+                  {batteryPct}%
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-zinc-400">
               {isConnected ? "Connected" : "Reconnecting..."}
@@ -139,13 +151,28 @@ export default function HomePage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={socket.disconnect}
-          className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 active:bg-zinc-800"
-        >
-          Disconnect
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Privacy Boss Key (Mute and hide windows)"
+            title="Mute audio & hide all windows"
+            onClick={() => {
+              triggerHaptic(20);
+              socket.send({ type: "privacy_shield", mode: "hide_mute" });
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-sm text-amber-300 active:scale-95 active:bg-amber-500/20"
+          >
+            🛡
+          </button>
+
+          <button
+            type="button"
+            onClick={socket.disconnect}
+            className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-300 active:bg-zinc-800"
+          >
+            Disconnect
+          </button>
+        </div>
       </header>
 
       {/* Active tab content */}
@@ -185,6 +212,8 @@ export default function HomePage() {
             clipboardUpdatedAt={socket.clipboardUpdatedAt}
             clipboardFeedback={socket.clipboardFeedback}
             systemFeedback={socket.systemFeedback}
+            launchFeedback={socket.launchFeedback}
+            laptopStatus={socket.laptopStatus}
             settings={settings}
             onUpdateSettings={updateSettings}
             onForgetSavedSession={socket.forgetSavedSession}

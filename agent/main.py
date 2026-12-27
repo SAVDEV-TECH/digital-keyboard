@@ -15,7 +15,7 @@ import qrcode
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 # Support running both as `python agent/main.py` and as `from agent.main import ...`
@@ -31,7 +31,10 @@ from autostart import (  # noqa: E402
 )
 from files import FileReceiver, format_byte_size  # noqa: E402
 from keys import KeyController  # noqa: E402
+from launcher import AppLauncher  # noqa: E402
+from monitor import SystemMonitor  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from screen import ScreenCapturer  # noqa: E402
 from system_ctrl import SystemController  # noqa: E402
 from tls import LocalTlsCert, ensure_local_tls_cert  # noqa: E402
 from ui import UIEvent  # noqa: E402
@@ -120,7 +123,7 @@ def render_qr_text(url: str) -> str:
 
 
 class AgentController:
-    """Coordinates auth, single active phone connection, clipboard, file uploads, and system controls."""
+    """Coordinates auth, single active phone connection, input, files, screen, launcher, and monitor."""
 
     def __init__(
         self,
@@ -130,6 +133,9 @@ class AgentController:
         mouse: MouseController | None = None,
         system: SystemController | None = None,
         files: FileReceiver | None = None,
+        screen: ScreenCapturer | None = None,
+        launcher: AppLauncher | None = None,
+        monitor: SystemMonitor | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
         self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
@@ -137,10 +143,14 @@ class AgentController:
         self.mouse = mouse or MouseController()
         self.system = system or SystemController()
         self.files = files or FileReceiver()
+        self.screen = screen or ScreenCapturer()
+        self.launcher = launcher or AppLauncher()
+        self.monitor = monitor or SystemMonitor()
         self._on_ui_event = on_ui_event
         self._active_ws: WebSocket | None = None
         self._active_ip: str = ""
         self._active_device_name: str = ""
+        self._active_device_id: str | None = None
         self._tls_port: int | None = None
         self._lock = asyncio.Lock()
 
@@ -175,6 +185,10 @@ class AgentController:
         return self._active_device_name
 
     @property
+    def active_device_id(self) -> str | None:
+        return self._active_device_id
+
+    @property
     def is_connected(self) -> bool:
         return self._active_ws is not None
 
@@ -185,6 +199,7 @@ class AgentController:
         *,
         via_pin: bool,
         device_name: str = "Phone",
+        device_id: str | None = None,
     ) -> bool:
         """Register ws as the sole active controller, kicking any prior phone."""
         kicked_previous = False
@@ -199,6 +214,7 @@ class AgentController:
             self._active_ws = ws
             self._active_ip = client_ip
             self._active_device_name = device_name
+            self._active_device_id = device_id
 
         if previous_ws is not None:
             self.release_all_inputs()
@@ -250,6 +266,7 @@ class AgentController:
                 self._active_ws = None
                 self._active_ip = ""
                 self._active_device_name = ""
+                self._active_device_id = None
                 was_active = True
 
         if was_active:
@@ -269,6 +286,7 @@ class AgentController:
             self._active_ws = None
             self._active_ip = ""
             self._active_device_name = ""
+            self._active_device_id = None
 
         if revoke_token:
             self.auth.revoke_session()
@@ -303,7 +321,7 @@ class AgentController:
         return removed
 
     def handle_authenticated_message(self, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Execute a validated command. Returns reply dict for ping/clipboard/system/error."""
+        """Execute a validated command. Returns reply dict when a response is expected."""
         msg_type = payload.get("type")
 
         if msg_type == "ping":
@@ -357,6 +375,22 @@ class AgentController:
                 self.mouse.click(button, action)
                 return None
 
+            if msg_type == "mouse_abs":
+                x_norm = payload.get("x_norm")
+                y_norm = payload.get("y_norm")
+                action = payload.get("action", "click")
+                if (
+                    not isinstance(x_norm, (int, float))
+                    or isinstance(x_norm, bool)
+                    or not isinstance(y_norm, (int, float))
+                    or isinstance(y_norm, bool)
+                    or not isinstance(action, str)
+                ):
+                    raise ValueError("mouse_abs requires numeric x_norm/y_norm and string action")
+                px, py = self.screen.norm_to_pixels(x_norm, y_norm)
+                self.mouse.click_at(px, py, action)
+                return None
+
             if msg_type == "scroll":
                 dx = payload.get("dx", 0)
                 dy = payload.get("dy", 0)
@@ -394,6 +428,50 @@ class AgentController:
                     confirm=bool(payload.get("confirm", False)),
                 )
 
+            if msg_type == "open_url":
+                url = payload.get("url")
+                if not isinstance(url, str):
+                    raise ValueError("open_url.url must be a string")
+                ok, message = self.launcher.open_url(url)
+                return {"type": "launch_result", "ok": ok, "message": message}
+
+            if msg_type == "launch_app":
+                app_id = payload.get("app")
+                if not isinstance(app_id, str):
+                    raise ValueError("launch_app.app must be a string")
+                ok, message = self.launcher.launch_app(app_id)
+                return {"type": "launch_result", "ok": ok, "message": message}
+
+            if msg_type == "status_get":
+                snap = self.monitor.snapshot()
+                return {"type": "laptop_status", **snap}
+
+            if msg_type == "privacy_shield":
+                mode = str(payload.get("mode", "hide_mute")).strip().lower()
+                if mode not in ("hide_mute", "lock_mute"):
+                    raise ValueError("privacy_shield.mode must be 'hide_mute' or 'lock_mute'")
+                self.release_all_inputs()
+                self.keys.press_key("volume_mute", "tap")
+                if mode == "lock_mute":
+                    lock_res = self.system.execute("lock")
+                    return {
+                        "type": "system_result",
+                        "action": "privacy_shield",
+                        "ok": True,
+                        "message": (
+                            "Muted audio & locked laptop."
+                            if lock_res.get("ok")
+                            else "Muted audio (lock is Windows-only)."
+                        ),
+                    }
+                self.keys.shortcut(["win", "d"])
+                return {
+                    "type": "system_result",
+                    "action": "privacy_shield",
+                    "ok": True,
+                    "message": "Privacy Shield active: muted audio & minimized all windows.",
+                }
+
             return {"type": "error", "message": f"Unknown message type: {msg_type!r}"}
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
@@ -409,21 +487,27 @@ def _extract_bearer_token(request: Request) -> str | None:
 
 def create_app(controller: AgentController | None = None) -> FastAPI:
     agent = controller or AgentController()
-    app = FastAPI(title="Digital Keyboard Agent", version="3.0.0")
+    app = FastAPI(title="Digital Keyboard Agent", version="4.0.0")
     app.state.controller = agent
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
+
+    def _require_auth(request: Request) -> str | None:
+        token = _extract_bearer_token(request)
+        if not token or not agent.auth.verify_token(token).ok:
+            return None
+        return token
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "3.0.0",
+            "version": "4.0.0",
             "hostname": socket.gethostname(),
             "connected": agent.is_connected,
             "remembered_devices": len(agent.auth.paired_devices),
@@ -432,8 +516,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
 
     @app.post("/api/upload")
     async def upload_file(request: Request) -> JSONResponse:
-        token = _extract_bearer_token(request)
-        if not token or not agent.auth.verify_token(token).ok:
+        if not _require_auth(request):
             return JSONResponse(
                 status_code=401,
                 content={"ok": False, "message": "Authentication required"},
@@ -467,8 +550,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
 
     @app.get("/api/uploads")
     async def list_uploads(request: Request) -> JSONResponse:
-        token = _extract_bearer_token(request)
-        if not token or not agent.auth.verify_token(token).ok:
+        if not _require_auth(request):
             return JSONResponse(
                 status_code=401,
                 content={"ok": False, "message": "Authentication required"},
@@ -481,6 +563,163 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                 "files": [f.to_dict() for f in agent.files.recent_files],
             },
         )
+
+    @app.get("/api/files/browse")
+    async def browse_files(
+        request: Request,
+        root: str = "downloads",
+        path: str = "",
+    ) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        try:
+            listing = agent.files.browse(root, path)
+            return JSONResponse(status_code=200, content=listing)
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"ok": False, "message": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "message": str(exc)})
+
+    @app.get("/api/files/download")
+    async def download_file(
+        request: Request,
+        root: str = "downloads",
+        path: str = "",
+    ) -> Response:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        try:
+            target = agent.files.resolve_download_file(root, path)
+        except PermissionError as exc:
+            return JSONResponse(status_code=403, content={"ok": False, "message": str(exc)})
+        except FileNotFoundError as exc:
+            return JSONResponse(status_code=404, content={"ok": False, "message": str(exc)})
+        except ValueError as exc:
+            code = 413 if "limit" in str(exc).lower() else 400
+            return JSONResponse(status_code=code, content={"ok": False, "message": str(exc)})
+
+        return FileResponse(
+            path=str(target),
+            filename=target.name,
+            media_type="application/octet-stream",
+        )
+
+    @app.get("/api/screen")
+    async def capture_screen(
+        request: Request,
+        max_width: int = 960,
+        quality: int = 65,
+    ) -> Response:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        try:
+            frame = agent.screen.capture_jpeg(max_width=max_width, quality=quality)
+        except Exception as exc:
+            return JSONResponse(
+                status_code=503,
+                content={"ok": False, "message": f"Screen capture unavailable: {exc}"},
+            )
+        return Response(
+            content=frame.jpeg_bytes,
+            media_type="image/jpeg",
+            headers={
+                "X-Screen-Width": str(frame.screen_width),
+                "X-Screen-Height": str(frame.screen_height),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.get("/api/devices")
+    async def list_devices(request: Request) -> JSONResponse:
+        token = _require_auth(request)
+        if not token:
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        current_id = agent.auth.get_device_id_for_token(token)
+        devices = [
+            {
+                "id": d.id,
+                "name": d.name,
+                "paired_at": d.paired_at,
+                "last_seen": d.last_seen,
+                "is_current": d.id == current_id,
+            }
+            for d in agent.auth.paired_devices
+        ]
+        return JSONResponse(status_code=200, content={"ok": True, "devices": devices})
+
+    @app.post("/api/devices/{device_id}/rename")
+    async def rename_device(device_id: str, request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Invalid JSON"})
+        new_name = body.get("name") if isinstance(body, dict) else None
+        if not isinstance(new_name, str) or not new_name.strip():
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "message": "Device name is required"},
+            )
+        updated = agent.auth.rename_device(device_id, new_name)
+        if updated is None:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "message": "Device not found"},
+            )
+        agent.emit_ui(
+            UIEvent(
+                kind="devices",
+                device_names=tuple(d.name for d in agent.auth.paired_devices),
+            )
+        )
+        return JSONResponse(
+            status_code=200,
+            content={"ok": True, "device": {"id": updated.id, "name": updated.name}},
+        )
+
+    @app.delete("/api/devices/{device_id}")
+    async def delete_device(device_id: str, request: Request) -> JSONResponse:
+        token = _require_auth(request)
+        if not token:
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        current_id = agent.auth.get_device_id_for_token(token)
+        removed = agent.auth.forget_device(device_id)
+        if not removed:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "message": "Device not found"},
+            )
+        agent.emit_ui(
+            UIEvent(
+                kind="devices",
+                device_names=tuple(d.name for d in agent.auth.paired_devices),
+            )
+        )
+        if current_id == device_id:
+            await agent.force_disconnect(
+                revoke_token=True,
+                message="This phone was removed from remembered devices.",
+            )
+        return JSONResponse(status_code=200, content={"ok": True, "removed": device_id})
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
@@ -544,6 +783,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                             client_ip,
                             via_pin=outcome.via_pin,
                             device_name=outcome.device_name,
+                            device_id=outcome.device_id,
                         )
                         await ws.send_json(
                             {
@@ -635,7 +875,7 @@ def print_startup_banner(
     formatted_pin = f"{pin[:3]} {pin[3:]}"
 
     print("=" * 56)
-    print("  Digital Keyboard Agent v3.0.0")
+    print("  Digital Keyboard Agent v4.0.0")
     print("=" * 56)
     print(f"  Laptop   : {socket.gethostname()}")
     print(f"  LAN IP   : {lan_ip}")

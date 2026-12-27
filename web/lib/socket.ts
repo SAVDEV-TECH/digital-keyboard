@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerMessage, SystemAction } from "./protocol";
+import type {
+  ClientMessage,
+  LaptopStatus,
+  ServerMessage,
+  SystemAction,
+} from "./protocol";
 
 const TOKEN_STORAGE_KEY = "digital_keyboard_session_token";
 const REMEMBERED_STORAGE_KEY = "digital_keyboard_session_remembered";
@@ -32,6 +37,12 @@ export interface SystemFeedback {
   at: number;
 }
 
+export interface LaunchFeedback {
+  ok: boolean;
+  message: string;
+  at: number;
+}
+
 export interface SubmitPinOptions {
   remember?: boolean;
   deviceName?: string;
@@ -55,6 +66,8 @@ export interface AgentSocketState {
   clipboardUpdatedAt: number | null;
   clipboardFeedback: ClipboardSyncFeedback | null;
   systemFeedback: SystemFeedback | null;
+  launchFeedback: LaunchFeedback | null;
+  laptopStatus: LaptopStatus | null;
   submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
@@ -176,6 +189,8 @@ export function useAgentSocket(options?: {
   const [clipboardFeedback, setClipboardFeedback] =
     useState<ClipboardSyncFeedback | null>(null);
   const [systemFeedback, setSystemFeedback] = useState<SystemFeedback | null>(null);
+  const [launchFeedback, setLaunchFeedback] = useState<LaunchFeedback | null>(null);
+  const [laptopStatus, setLaptopStatus] = useState<LaptopStatus | null>(null);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -386,6 +401,28 @@ export function useAgentSocket(options?: {
         return;
       }
 
+      if (msg.type === "launch_result") {
+        setLaunchFeedback({
+          ok: msg.ok,
+          message: msg.message,
+          at: Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === "laptop_status") {
+        setLaptopStatus({
+          battery_percent: msg.battery_percent,
+          charging: msg.charging,
+          ram_percent: msg.ram_percent,
+          ram_used_gb: msg.ram_used_gb,
+          ram_total_gb: msg.ram_total_gb,
+          cpu_percent: msg.cpu_percent,
+          active_window: msg.active_window,
+        });
+        return;
+      }
+
       if (msg.type === "auth_result") {
         setIsAuthenticating(false);
         if (msg.ok) {
@@ -408,6 +445,12 @@ export function useAgentSocket(options?: {
           setNotice(null);
           setStatus("connected");
           startHeartbeat(ws);
+          // Fetch initial laptop battery/RAM/CPU status immediately after auth
+          try {
+            ws.send(JSON.stringify({ type: "status_get" }));
+          } catch {
+            // Ignore initial status request failure
+          }
         } else {
           authenticatedRef.current = false;
           setSessionToken(null);
@@ -642,6 +685,8 @@ export function useAgentSocket(options?: {
     clipboardUpdatedAt,
     clipboardFeedback,
     systemFeedback,
+    launchFeedback,
+    laptopStatus,
     submitPin,
     send,
     disconnect,

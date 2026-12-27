@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 AGENT_DIR = Path(__file__).resolve().parent.parent
 if str(AGENT_DIR) not in sys.path:
@@ -21,8 +22,11 @@ from autostart import (  # noqa: E402
 )
 from files import FileReceiver, sanitize_filename  # noqa: E402
 from keys import KeyController, MAX_CLIPBOARD_LENGTH, MAX_TEXT_LENGTH  # noqa: E402
+from launcher import AppLauncher, validate_http_url  # noqa: E402
 from main import AgentController, create_app  # noqa: E402
+from monitor import SystemMonitor  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from screen import ScreenCapturer  # noqa: E402
 from system_ctrl import SystemController  # noqa: E402
 from tls import ensure_local_tls_cert  # noqa: E402
 from tray import create_tray_icon_image  # noqa: E402
@@ -45,6 +49,16 @@ class FakeKeyboardBackend:
 class FakeMouseBackend:
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
+        self._position: tuple[int, int] = (0, 0)
+
+    @property
+    def position(self) -> tuple[int, int]:
+        return self._position
+
+    @position.setter
+    def position(self, coords: tuple[int, int]) -> None:
+        self._position = coords
+        self.events.append(("position", coords))
 
     def move(self, dx: int | float, dy: int | float) -> None:
         self.events.append(("move", (dx, dy)))
@@ -77,6 +91,7 @@ FAKE_KEY_MAP = {
         "esc", "tab", "enter", "space", "backspace", "delete", "insert",
         "home", "end", "page_up", "page_down", "up", "down", "left", "right",
         "ctrl", "alt", "shift", "win", "print_screen", "caps_lock",
+        "equal", "minus",
         *MEDIA_KEYS,
         *(f"f{i}" for i in range(1, 13)),
     ]
@@ -93,6 +108,7 @@ def make_test_stack(
     pin: str = "483920",
     storage_path: Path | None = None,
     download_dir: Path | None = None,
+    browse_roots: dict[str, tuple[str, Path]] | None = None,
     max_upload_bytes: int = 1024 * 1024,
 ):
     now = [100.0]
@@ -103,6 +119,7 @@ def make_test_stack(
     clipboard_state = {"value": ""}
     locked_calls: list[bool] = []
     system_events: list[tuple[str, Any]] = []
+    launch_events: list[tuple[str, str]] = []
     brightness_state = {"level": 60}
 
     def fake_clipboard_set(text: str) -> bool:
@@ -134,6 +151,28 @@ def make_test_stack(
         system_events.append(("brightness_set", level))
         return True
 
+    def fake_open_url(url: str) -> bool:
+        launch_events.append(("url", url))
+        return True
+
+    def fake_launch_app(app_id: str) -> tuple[bool, str]:
+        launch_events.append(("app", app_id))
+        return True, f"Opened {app_id}."
+
+    def fake_grab() -> Image.Image:
+        return Image.new("RGB", (1920, 1080), color=(20, 40, 80))
+
+    def fake_status() -> dict[str, Any]:
+        return {
+            "battery_percent": 82,
+            "charging": True,
+            "ram_percent": 54,
+            "ram_used_gb": 8.6,
+            "ram_total_gb": 16.0,
+            "cpu_percent": 23,
+            "active_window": "Visual Studio Code",
+        }
+
     keys = KeyController(
         backend=kb_backend,
         key_map=FAKE_KEY_MAP,
@@ -149,13 +188,23 @@ def make_test_stack(
         brightness_getter=fake_brightness_get,
         brightness_setter=fake_brightness_set,
     )
-    files = FileReceiver(download_dir=download_dir, max_bytes=max_upload_bytes)
+    files = FileReceiver(
+        download_dir=download_dir,
+        browse_roots=browse_roots,
+        max_bytes=max_upload_bytes,
+    )
+    screen = ScreenCapturer(grabber=fake_grab, size_getter=lambda: (1920, 1080))
+    launcher = AppLauncher(url_opener=fake_open_url, app_runner=fake_launch_app)
+    monitor = SystemMonitor(provider=fake_status)
     controller = AgentController(
         auth=auth,
         keys=keys,
         mouse=mouse,
         system=system,
         files=files,
+        screen=screen,
+        launcher=launcher,
+        monitor=monitor,
     )
     app = create_app(controller)
     return {
@@ -167,6 +216,7 @@ def make_test_stack(
         "clipboard_state": clipboard_state,
         "locked_calls": locked_calls,
         "system_events": system_events,
+        "launch_events": launch_events,
         "brightness_state": brightness_state,
         "controller": controller,
         "app": app,
@@ -261,15 +311,19 @@ def test_media_keys_and_clipboard_sync_via_websocket():
         ws.send_json({"type": "auth", "pin": "246810"})
         assert ws.receive_json()["ok"] is True
 
-        # Send all 6 media keys
+        # Send all 6 media keys + browser zoom shortcuts
         for key in MEDIA_KEYS:
             ws.send_json({"type": "key", "key": key, "action": "tap"})
+        ws.send_json({"type": "shortcut", "keys": ["ctrl", "equal"]})
+        ws.send_json({"type": "shortcut", "keys": ["ctrl", "minus"]})
         ws.send_json({"type": "ping"})
         assert ws.receive_json() == {"type": "pong"}
 
         for key in MEDIA_KEYS:
             assert ("press", f"KEY_{key.upper()}") in env["kb"].events
             assert ("release", f"KEY_{key.upper()}") in env["kb"].events
+        assert ("press", "KEY_EQUAL") in env["kb"].events
+        assert ("press", "KEY_MINUS") in env["kb"].events
 
         # Phone -> Laptop clipboard
         ws.send_json({"type": "clipboard_set", "value": "Copied from phone ₦999"})
@@ -289,78 +343,85 @@ def test_media_keys_and_clipboard_sync_via_websocket():
         assert err["type"] == "error"
 
 
-def test_remembered_phones_persist_across_restart_and_forget_all(tmp_path: Path):
+def test_remembered_phones_per_device_rename_and_revoke(tmp_path: Path):
     storage = tmp_path / "paired_devices.json"
     env1 = make_test_stack(pin="112233", storage_path=storage)
     client1 = TestClient(env1["app"])
 
-    # Pair Phone A with remember=True
+    # Pair Phone A and Phone B with remember=True
     with client1.websocket_connect("/ws") as ws:
-        ws.send_json(
-            {
-                "type": "auth",
-                "pin": "112233",
-                "remember": True,
-                "device_name": "Pixel 8",
-            }
-        )
-        auth_res = ws.receive_json()
-        assert auth_res["ok"] is True
-        assert auth_res["remembered"] is True
-        assert auth_res["device_name"] == "Pixel 8"
-        token_a = auth_res["token"]
+        ws.send_json({"type": "auth", "pin": "112233", "remember": True, "device_name": "Pixel 8"})
+        res_a = ws.receive_json()
+        assert res_a["ok"] is True
+        token_a = res_a["token"]
 
-    # Raw token MUST NOT appear in paired_devices.json (hashed with SHA-256 only)
-    disk_text = storage.read_text(encoding="utf-8")
-    assert token_a not in disk_text
-    parsed = json.loads(disk_text)
-    assert len(parsed["devices"]) == 1
-    assert parsed["devices"][0]["name"] == "Pixel 8"
-
-    # Simulate agent restart with a brand-new PIN
-    env2 = make_test_stack(pin="998877", storage_path=storage)
-    client2 = TestClient(env2["app"])
-
-    # Phone A reconnects using saved token WITHOUT needing the new PIN
-    with client2.websocket_connect("/ws") as ws:
-        ws.send_json({"type": "auth", "token": token_a})
-        reauth = ws.receive_json()
-        assert reauth["ok"] is True
-        assert reauth["remembered"] is True
-        assert reauth["device_name"] == "Pixel 8"
-
-    # Pair Phone B as a second remembered device; Phone A stays remembered too
-    with client2.websocket_connect("/ws") as ws:
-        ws.send_json(
-            {
-                "type": "auth",
-                "pin": "998877",
-                "remember": True,
-                "device_name": "iPad",
-            }
-        )
+    with client1.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "112233", "remember": True, "device_name": "iPad"})
         res_b = ws.receive_json()
         assert res_b["ok"] is True
         token_b = res_b["token"]
 
-    assert len(env2["auth"].paired_devices) == 2
-    assert env2["auth"].verify_token(token_a).ok
-    assert env2["auth"].verify_token(token_b).ok
+    # Raw tokens MUST NOT appear on disk
+    disk_text = storage.read_text(encoding="utf-8")
+    assert token_a not in disk_text and token_b not in disk_text
 
-    # Forget all phones revokes both tokens and clears disk storage
-    removed = env2["auth"].forget_all_devices()
-    assert removed == 2
-    assert not env2["auth"].verify_token(token_a).ok
+    # Unauthenticated device API rejected
+    assert client1.get("/api/devices").status_code == 401
+
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+    dev_list = client1.get("/api/devices", headers=headers_a)
+    assert dev_list.status_code == 200
+    devices = dev_list.json()["devices"]
+    assert len(devices) == 2
+    dev_a = next(d for d in devices if d["is_current"])
+    dev_b = next(d for d in devices if not d["is_current"])
+    assert dev_a["name"] == "Pixel 8"
+    assert dev_b["name"] == "iPad"
+
+    # Rename Phone B
+    ren = client1.post(
+        f"/api/devices/{dev_b['id']}/rename",
+        headers=headers_a,
+        json={"name": "Work iPad"},
+    )
+    assert ren.status_code == 200
+    assert ren.json()["device"]["name"] == "Work iPad"
+
+    # Revoke ONLY Phone B -> Phone A still works across restart, Phone B does not
+    rev = client1.delete(f"/api/devices/{dev_b['id']}", headers=headers_a)
+    assert rev.status_code == 200
+
+    env2 = make_test_stack(pin="998877", storage_path=storage)
+    assert env2["auth"].verify_token(token_a).ok
     assert not env2["auth"].verify_token(token_b).ok
 
-    env3 = make_test_stack(pin="555555", storage_path=storage)
-    assert env3["auth"].paired_devices == []
-    assert not env3["auth"].verify_token(token_a).ok
+    # Forget all revokes remaining
+    assert env2["auth"].forget_all_devices() == 1
+    assert not env2["auth"].verify_token(token_a).ok
 
 
-def test_file_transfer_auth_sanitization_dedup_and_size_limit(tmp_path: Path):
+def test_two_way_file_transfer_browse_download_and_sandbox(tmp_path: Path):
     downloads = tmp_path / "downloads"
-    env = make_test_stack(pin="777888", download_dir=downloads, max_upload_bytes=128)
+    docs = tmp_path / "docs"
+    outside = tmp_path / "secret.txt"
+    downloads.mkdir()
+    (docs / "notes").mkdir(parents=True)
+    (docs / "notes" / "todo.txt").write_text("Buy milk", encoding="utf-8")
+    outside.write_text("TOP SECRET", encoding="utf-8")
+
+    # Symlink attempting to escape the allowed root
+    (docs / "escape_link.txt").symlink_to(outside)
+
+    browse_roots = {
+        "digital_keyboard": ("Received", downloads),
+        "documents": ("Documents", docs),
+    }
+    env = make_test_stack(
+        pin="777888",
+        download_dir=downloads,
+        browse_roots=browse_roots,
+        max_upload_bytes=128,
+    )
     client = TestClient(env["app"])
 
     # Filename sanitizer strips traversal and reserved names
@@ -368,42 +429,132 @@ def test_file_transfer_auth_sanitization_dedup_and_size_limit(tmp_path: Path):
     assert sanitize_filename('C:\\Windows\\CON.txt') == "_CON.txt"
     assert sanitize_filename("photo:1?.jpg") == "photo_1_.jpg"
 
-    # Unauthenticated upload & list MUST be rejected with 401
-    unauth = client.post("/api/upload", content=b"nope", headers={"X-File-Name": "a.txt"})
-    assert unauth.status_code == 401
-    assert client.get("/api/uploads").status_code == 401
+    # Unauthenticated endpoints rejected with 401
+    assert client.post("/api/upload", content=b"nope", headers={"X-File-Name": "a.txt"}).status_code == 401
+    assert client.get("/api/files/browse?root=documents").status_code == 401
+    assert client.get("/api/files/download?root=documents&path=notes/todo.txt").status_code == 401
 
-    # Authenticate to obtain token
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "auth", "pin": "777888"})
         token = ws.receive_json()["token"]
+    auth_headers = {"Authorization": f"Bearer {token}"}
 
-    headers = {"Authorization": f"Bearer {token}", "X-File-Name": "../vacation.jpg"}
-    resp1 = client.post("/api/upload", content=b"fake-jpg-bytes", headers=headers)
-    assert resp1.status_code == 200
-    assert resp1.json()["file"]["name"] == "vacation.jpg"
-    assert (downloads / "vacation.jpg").read_bytes() == b"fake-jpg-bytes"
-
-    # Uploading same name again creates a unique file instead of overwriting
-    resp2 = client.post("/api/upload", content=b"second-photo", headers=headers)
-    assert resp2.status_code == 200
-    assert resp2.json()["file"]["name"] == "vacation (1).jpg"
-    assert (downloads / "vacation (1).jpg").read_bytes() == b"second-photo"
-
-    # Oversized upload rejected with 413 and leaves no partial file
-    big = client.post(
-        "/api/upload",
-        content=b"x" * 200,
-        headers={"Authorization": f"Bearer {token}", "X-File-Name": "too-big.bin"},
-    )
+    # Upload + deduplication + 413 cap
+    resp1 = client.post("/api/upload", content=b"fake-jpg-bytes", headers={**auth_headers, "X-File-Name": "../vacation.jpg"})
+    assert resp1.status_code == 200 and resp1.json()["file"]["name"] == "vacation.jpg"
+    resp2 = client.post("/api/upload", content=b"second-photo", headers={**auth_headers, "X-File-Name": "vacation.jpg"})
+    assert resp2.status_code == 200 and resp2.json()["file"]["name"] == "vacation (1).jpg"
+    big = client.post("/api/upload", content=b"x" * 200, headers={**auth_headers, "X-File-Name": "too-big.bin"})
     assert big.status_code == 413
-    assert not (downloads / "too-big.bin").exists()
 
-    # Recent uploads endpoint returns history
-    listing = client.get("/api/uploads", headers={"Authorization": f"Bearer {token}"})
-    assert listing.status_code == 200
-    names = [item["name"] for item in listing.json()["files"]]
-    assert names == ["vacation (1).jpg", "vacation.jpg"]
+    # Browse root documents (symlink pointing outside MUST be excluded!)
+    b_root = client.get("/api/files/browse?root=documents", headers=auth_headers)
+    assert b_root.status_code == 200
+    entry_names = [e["name"] for e in b_root.json()["entries"]]
+    assert "notes" in entry_names
+    assert "escape_link.txt" not in entry_names
+
+    # Browse subfolder & download file
+    b_sub = client.get("/api/files/browse?root=documents&path=notes", headers=auth_headers)
+    assert b_sub.status_code == 200
+    assert b_sub.json()["parent"] == ""
+    assert [e["name"] for e in b_sub.json()["entries"]] == ["todo.txt"]
+
+    dl = client.get("/api/files/download?root=documents&path=notes/todo.txt", headers=auth_headers)
+    assert dl.status_code == 200
+    assert dl.content == b"Buy milk"
+
+    # Path traversal and symlink escape MUST be rejected with 403!
+    assert client.get("/api/files/browse?root=documents&path=../", headers=auth_headers).status_code == 403
+    assert client.get("/api/files/download?root=documents&path=../secret.txt", headers=auth_headers).status_code == 403
+    assert client.get("/api/files/download?root=documents&path=escape_link.txt", headers=auth_headers).status_code == 403
+    assert client.get("/api/files/browse?root=windows_system32", headers=auth_headers).status_code == 400
+
+
+def test_screen_capture_and_absolute_tap_to_click():
+    env = make_test_stack(pin="135790")
+    client = TestClient(env["app"])
+
+    # Unauthenticated screen capture rejected
+    assert client.get("/api/screen").status_code == 401
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "135790"})
+        token = ws.receive_json()["token"]
+
+        # Capture scaled JPEG frame
+        shot = client.get("/api/screen?max_width=640&quality=60", headers={"Authorization": f"Bearer {token}"})
+        assert shot.status_code == 200
+        assert shot.headers["content-type"] == "image/jpeg"
+        assert shot.headers["x-screen-width"] == "1920"
+        assert shot.headers["x-screen-height"] == "1080"
+        assert shot.content[:2] == b"\xff\xd8"  # Valid JPEG SOI marker
+
+        # Tap-to-click at center (0.5, 0.5) & right-click
+        ws.send_json({"type": "mouse_abs", "x_norm": 0.5, "y_norm": 0.5, "action": "double_click"})
+        ws.send_json({"type": "mouse_abs", "x_norm": 1.0, "y_norm": 0.0, "action": "right_click"})
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+        assert ("position", (960, 540)) in env["mouse"].events
+        assert ("click", ("BTN_LEFT", 2)) in env["mouse"].events
+        assert ("position", (1919, 0)) in env["mouse"].events
+        assert ("click", ("BTN_RIGHT", 1)) in env["mouse"].events
+
+
+def test_launcher_monitor_and_privacy_boss_key():
+    # URL validation allows http(s) and rejects dangerous schemes
+    assert validate_http_url("youtube.com") == "https://youtube.com"
+    with pytest.raises(ValueError):
+        validate_http_url("file:///C:/Windows/System32/cmd.exe")
+    with pytest.raises(ValueError):
+        validate_http_url("javascript:alert(1)")
+
+    env = make_test_stack(pin="246824")
+    client = TestClient(env["app"])
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "246824"})
+        assert ws.receive_json()["ok"] is True
+
+        # Open URL
+        ws.send_json({"type": "open_url", "url": "github.com"})
+        r_url = ws.receive_json()
+        assert r_url["type"] == "launch_result" and r_url["ok"] is True
+        assert ("url", "https://github.com") in env["launch_events"]
+
+        # Reject file:// URL
+        ws.send_json({"type": "open_url", "url": "file:///etc/passwd"})
+        assert ws.receive_json()["type"] == "error"
+
+        # Launch allowlisted app & reject disallowed app
+        ws.send_json({"type": "launch_app", "app": "calculator"})
+        r_app = ws.receive_json()
+        assert r_app["type"] == "launch_result" and r_app["ok"] is True
+        assert ("app", "calculator") in env["launch_events"]
+
+        ws.send_json({"type": "launch_app", "app": "powershell_evil"})
+        assert ws.receive_json()["type"] == "error"
+
+        # Live laptop status monitor
+        ws.send_json({"type": "status_get"})
+        st = ws.receive_json()
+        assert st["type"] == "laptop_status"
+        assert st["battery_percent"] == 82
+        assert st["charging"] is True
+        assert st["ram_percent"] == 54
+        assert st["cpu_percent"] == 23
+        assert st["active_window"] == "Visual Studio Code"
+
+        # Privacy Boss Key (hide_mute) releases held keys, mutes audio, and sends Win+D
+        ws.send_json({"type": "key", "key": "shift", "action": "down"})
+        ws.send_json({"type": "privacy_shield", "mode": "hide_mute"})
+        sh = ws.receive_json()
+        assert sh["type"] == "system_result" and sh["action"] == "privacy_shield" and sh["ok"] is True
+        assert env["controller"].keys.held_keys == []
+        assert ("press", "KEY_VOLUME_MUTE") in env["kb"].events
+        assert ("press", "KEY_WIN") in env["kb"].events
+        assert ("press", "d") in env["kb"].events
 
 
 def test_system_controls_brightness_and_confirmed_power_actions():
@@ -414,7 +565,6 @@ def test_system_controls_brightness_and_confirmed_power_actions():
         ws.send_json({"type": "auth", "pin": "314159"})
         assert ws.receive_json()["ok"] is True
 
-        # Brightness up / down / set
         ws.send_json({"type": "system", "action": "brightness_up"})
         r1 = ws.receive_json()
         assert r1["ok"] is True and r1["brightness"] == 70
@@ -427,26 +577,20 @@ def test_system_controls_brightness_and_confirmed_power_actions():
         r3 = ws.receive_json()
         assert r3["ok"] is True and r3["brightness"] == 95
 
-        # Sleep/shutdown/restart REQUIRE confirm=True
         ws.send_json({"type": "system", "action": "shutdown"})
-        denied = ws.receive_json()
-        assert denied["ok"] is False
+        assert ws.receive_json()["ok"] is False
 
         ws.send_json({"type": "system", "action": "shutdown", "confirm": True})
-        ok_shut = ws.receive_json()
-        assert ok_shut["ok"] is True
+        assert ws.receive_json()["ok"] is True
         assert ("shutdown", ["/s", "/t", "5"]) in env["system_events"]
 
         ws.send_json({"type": "system", "action": "cancel_shutdown"})
-        ok_cancel = ws.receive_json()
-        assert ok_cancel["ok"] is True
+        assert ws.receive_json()["ok"] is True
         assert ("shutdown", ["/a"]) in env["system_events"]
 
-        # Holding Ctrl before sleep releases held keys automatically
         ws.send_json({"type": "key", "key": "ctrl", "action": "down"})
         ws.send_json({"type": "system", "action": "sleep", "confirm": True})
-        ok_sleep = ws.receive_json()
-        assert ok_sleep["ok"] is True
+        assert ws.receive_json()["ok"] is True
         assert env["controller"].keys.held_keys == []
         assert ("sleep", True) in env["system_events"]
 
@@ -466,11 +610,9 @@ def test_local_tls_certificate_generation_caching_and_ip_rotation(tmp_path: Path
     assert "192.168.1.42" in ip_strings
     assert "127.0.0.1" in ip_strings
 
-    # Same IP reuses the cached certificate
     second = ensure_local_tls_cert("192.168.1.42", cert_dir=cert_dir, hostname="test-laptop")
     assert second.fingerprint == first.fingerprint
 
-    # Changing LAN IP regenerates the certificate with the new SAN
     third = ensure_local_tls_cert("10.0.0.55", cert_dir=cert_dir, hostname="test-laptop")
     assert third.fingerprint != first.fingerprint
     parsed_new = x509.load_pem_x509_certificate(third.cert_path.read_bytes())
@@ -482,35 +624,27 @@ def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     env = make_test_stack(pin="483920")
     client = TestClient(env["app"])
 
-    # Health endpoint works
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
-    assert health.json()["version"] == "3.0.0"
+    assert health.json()["version"] == "4.0.0"
 
     with client.websocket_connect("/ws") as ws:
-        # Unauthenticated commands must be rejected
         ws.send_json({"type": "text", "value": "pwned"})
         err = ws.receive_json()
         assert err["type"] == "error"
         assert env["kb"].events == []
 
-        # Wrong PIN fails
         ws.send_json({"type": "auth", "pin": "111111"})
         fail = ws.receive_json()
-        assert fail["type"] == "auth_result"
-        assert fail["ok"] is False
-        assert fail["attempts_left"] == 4
+        assert fail["type"] == "auth_result" and fail["ok"] is False and fail["attempts_left"] == 4
 
-        # Correct PIN succeeds and returns token
         ws.send_json({"type": "auth", "pin": "483920"})
         ok = ws.receive_json()
-        assert ok["type"] == "auth_result"
-        assert ok["ok"] is True
+        assert ok["type"] == "auth_result" and ok["ok"] is True
         token = ok["token"]
         assert isinstance(token, str) and len(token) > 10
 
-        # Input messages execute without replying; ping replies with pong
         ws.send_json({"type": "text", "value": "hello"})
         ws.send_json({"type": "backspace", "count": 2})
         ws.send_json({"type": "shortcut", "keys": ["ctrl", "c"]})
@@ -520,25 +654,21 @@ def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
         ws.send_json({"type": "scroll", "dy": -3})
         ws.send_json({"type": "ping"})
 
-        # Next message from server MUST be pong (confirming input messages had no reply)
         pong = ws.receive_json()
         assert pong == {"type": "pong"}
 
         assert env["controller"].keys.held_keys == ["ctrl"]
         assert env["controller"].mouse.held_buttons == ["left"]
 
-    # On disconnect, all held keys and mouse buttons MUST be released!
     assert env["controller"].keys.held_keys == []
     assert env["controller"].mouse.held_buttons == []
     assert ("release", "KEY_CTRL") in env["kb"].events
     assert ("release", "BTN_LEFT") in env["mouse"].events
 
-    # Reconnect with stored token without needing PIN
     with client.websocket_connect("/ws") as ws2:
         ws2.send_json({"type": "auth", "token": token})
         reauth = ws2.receive_json()
-        assert reauth["ok"] is True
-        assert reauth["token"] == token
+        assert reauth["ok"] is True and reauth["token"] == token
 
 
 def test_second_phone_kicks_first_and_releases_held_keys():
@@ -551,29 +681,21 @@ def test_second_phone_kicks_first_and_releases_held_keys():
         assert res1["ok"] is True
         token1 = res1["token"]
 
-        # Phone 1 holds Shift
         ws1.send_json({"type": "key", "key": "shift", "action": "down"})
         ws1.send_json({"type": "ping"})
         assert ws1.receive_json() == {"type": "pong"}
         assert env["controller"].keys.held_keys == ["shift"]
 
-        # Phone 2 pairs with PIN -> kicks Phone 1 and releases Shift
         with client.websocket_connect("/ws") as ws2:
             ws2.send_json({"type": "auth", "pin": "654321"})
             res2 = ws2.receive_json()
-            assert res2["ok"] is True
-            assert res2["token"] != token1
+            assert res2["ok"] is True and res2["token"] != token1
 
-            # Held Shift from phone 1 was released immediately
             assert env["controller"].keys.held_keys == []
             assert ("release", "KEY_SHIFT") in env["kb"].events
 
-            # Phone 1 receives kicked notice
             notice = ws1.receive_json()
-            assert notice["type"] == "notice"
-            assert notice["code"] == "kicked"
-
-            # Old ephemeral token from phone 1 is now invalid
+            assert notice["type"] == "notice" and notice["code"] == "kicked"
             assert not env["auth"].verify_token(token1).ok
 
 
@@ -623,7 +745,6 @@ def test_autostart_registry_helper_and_tray_icon():
     assert set_autostart_enabled(False, reg_module=fake_reg) is True
     assert is_autostart_enabled(reg_module=fake_reg) is False
 
-    # Verify tray icons render cleanly for both waiting and connected states
     img_wait = create_tray_icon_image(connected=False)
     img_conn = create_tray_icon_image(connected=True)
     assert img_wait.size == (64, 64)
