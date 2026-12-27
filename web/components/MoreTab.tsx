@@ -2,39 +2,74 @@
 
 import { useState } from "react";
 import { ClipboardPanel } from "@/components/ClipboardPanel";
+import { FilesPanel } from "@/components/FilesPanel";
 import { MacrosPanel } from "@/components/MacrosPanel";
 import { MediaPanel } from "@/components/MediaPanel";
+import { NumpadPanel } from "@/components/NumpadPanel";
 import { PresentationPanel } from "@/components/PresentationPanel";
+import { SettingsPanel } from "@/components/SettingsPanel";
+import { SystemPanel } from "@/components/SystemPanel";
 import type { ClientMessage } from "@/lib/protocol";
-import type { ClipboardSyncFeedback } from "@/lib/socket";
+import type { AppSettings } from "@/lib/settings";
+import type { ClipboardSyncFeedback, SystemFeedback } from "@/lib/socket";
 
-export type MoreSection = "media" | "macros" | "clipboard" | "present";
+export type MoreSection =
+  | "media"
+  | "numpad"
+  | "files"
+  | "clipboard"
+  | "macros"
+  | "present"
+  | "system"
+  | "settings";
 
 interface MoreTabProps {
   send: (msg: ClientMessage) => boolean;
+  sessionToken: string | null;
+  hostname: string;
+  deviceName: string;
+  isEncrypted: boolean;
+  remembered: boolean;
   laptopClipboard: string | null;
   clipboardUpdatedAt: number | null;
   clipboardFeedback: ClipboardSyncFeedback | null;
+  systemFeedback: SystemFeedback | null;
+  settings: AppSettings;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onForgetSavedSession: () => void;
 }
 
 const SECTIONS: { id: MoreSection; label: string }[] = [
   { id: "media", label: "Media" },
-  { id: "macros", label: "Macros" },
+  { id: "numpad", label: "Numpad" },
+  { id: "files", label: "Files" },
   { id: "clipboard", label: "Clipboard" },
+  { id: "macros", label: "Macros" },
   { id: "present", label: "Slides" },
+  { id: "system", label: "System" },
+  { id: "settings", label: "Settings" },
 ];
 
 export function MoreTab({
   send,
+  sessionToken,
+  hostname,
+  deviceName,
+  isEncrypted,
+  remembered,
   laptopClipboard,
   clipboardUpdatedAt,
   clipboardFeedback,
+  systemFeedback,
+  settings,
+  onUpdateSettings,
+  onForgetSavedSession,
 }: MoreTabProps) {
   const [section, setSection] = useState<MoreSection>("media");
 
   return (
     <section aria-label="More tools tab" className="flex flex-col gap-3 pb-2">
-      {/* Sub-navigation pill bar */}
+      {/* 2x4 sub-navigation pill grid */}
       <div
         role="tablist"
         aria-label="More tool sections"
@@ -62,7 +97,8 @@ export function MoreTab({
       </div>
 
       {section === "media" && <MediaPanel send={send} />}
-      {section === "macros" && <MacrosPanel send={send} />}
+      {section === "numpad" && <NumpadPanel send={send} />}
+      {section === "files" && <FilesPanel sessionToken={sessionToken} />}
       {section === "clipboard" && (
         <ClipboardPanel
           send={send}
@@ -71,7 +107,22 @@ export function MoreTab({
           clipboardFeedback={clipboardFeedback}
         />
       )}
+      {section === "macros" && <MacrosPanel send={send} />}
       {section === "present" && <PresentationPanel send={send} />}
+      {section === "system" && (
+        <SystemPanel send={send} systemFeedback={systemFeedback} />
+      )}
+      {section === "settings" && (
+        <SettingsPanel
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          hostname={hostname}
+          deviceName={deviceName}
+          isEncrypted={isEncrypted}
+          remembered={remembered}
+          onForgetSavedSession={onForgetSavedSession}
+        />
+      )}
     </section>
   );
 }

@@ -6,6 +6,18 @@
   color-scheme: dark;
 }
 
+:root[data-theme="amoled"] {
+  --background: #000000;
+  --foreground: #ffffff;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --background: #f4f4f5;
+  --foreground: #09090b;
+  color-scheme: light;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -20,4 +32,72 @@ body {
   overscroll-behavior: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* AMOLED theme: true #000000 canvas and deep black cards */
+[data-theme="amoled"] .bg-zinc-950 {
+  background-color: #000000 !important;
+}
+[data-theme="amoled"] .bg-zinc-900,
+[data-theme="amoled"] .bg-zinc-900\/70,
+[data-theme="amoled"] .bg-zinc-900\/80,
+[data-theme="amoled"] .bg-zinc-900\/60,
+[data-theme="amoled"] .bg-zinc-900\/50 {
+  background-color: #0a0a0c !important;
+}
+[data-theme="amoled"] .border-zinc-800,
+[data-theme="amoled"] .border-zinc-800\/80 {
+  border-color: #1f1f24 !important;
+}
+
+/* Light theme: clean high-contrast light palette */
+[data-theme="light"] .bg-zinc-950 {
+  background-color: #f4f4f5 !important;
+}
+[data-theme="light"] .bg-zinc-900,
+[data-theme="light"] .bg-zinc-900\/70,
+[data-theme="light"] .bg-zinc-900\/80,
+[data-theme="light"] .bg-zinc-900\/60,
+[data-theme="light"] .bg-zinc-900\/50 {
+  background-color: #ffffff !important;
+}
+[data-theme="light"] .bg-zinc-800 {
+  background-color: #e4e4e7 !important;
+}
+[data-theme="light"] .border-zinc-800,
+[data-theme="light"] .border-zinc-800\/80,
+[data-theme="light"] .border-zinc-700 {
+  border-color: #d4d4d8 !important;
+}
+[data-theme="light"] .text-white,
+[data-theme="light"] .text-zinc-100,
+[data-theme="light"] .text-zinc-200 {
+  color: #09090b !important;
+}
+[data-theme="light"] .text-zinc-300 {
+  color: #27272a !important;
+}
+[data-theme="light"] .text-zinc-400,
+[data-theme="light"] .text-zinc-500 {
+  color: #52525b !important;
+}
+/* Keep primary/colored button labels crisp white in light mode */
+[data-theme="light"] .bg-emerald-600,
+[data-theme="light"] .bg-sky-600,
+[data-theme="light"] .bg-red-600 {
+  color: #ffffff !important;
+}
+[data-theme="light"] .bg-emerald-600 *,
+[data-theme="light"] .bg-sky-600 *,
+[data-theme="light"] .bg-red-600 * {
+  color: #ffffff !important;
+}
+
+/* Hide scrollbars on compact horizontal strips (like the quick symbol bar) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

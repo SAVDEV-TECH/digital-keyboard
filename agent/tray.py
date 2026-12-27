@@ -77,6 +77,7 @@ class TrayController:
         is_autostart_enabled: Callable[[], bool],
         is_autostart_supported: Callable[[], bool],
         on_quit: Callable[[], None],
+        on_open_downloads: Callable[[], None] | None = None,
     ) -> None:
         self._on_show = on_show
         self._on_copy_url = on_copy_url
@@ -86,6 +87,7 @@ class TrayController:
         self._is_autostart_enabled = is_autostart_enabled
         self._is_autostart_supported = is_autostart_supported
         self._on_quit = on_quit
+        self._on_open_downloads = on_open_downloads
 
         self._connected = False
         self._status_text = "Waiting for phone..."
@@ -117,6 +119,10 @@ class TrayController:
         def _disconnect(icon: Any, item: Any) -> None:
             self._on_disconnect()
 
+        def _open_downloads(icon: Any, item: Any) -> None:
+            if self._on_open_downloads is not None:
+                self._on_open_downloads()
+
         def _toggle_autostart(icon: Any, item: Any) -> None:
             self._on_toggle_autostart()
             self._refresh_menu()
@@ -124,7 +130,7 @@ class TrayController:
         def _quit(icon: Any, item: Any) -> None:
             self._on_quit()
 
-        menu = pystray.Menu(
+        menu_items: list[Any] = [
             pystray.MenuItem("Show Digital Keyboard", _show, default=True),
             pystray.MenuItem(
                 lambda _item: self._status_text,
@@ -139,16 +145,23 @@ class TrayController:
                 _disconnect,
                 enabled=lambda _item: self._connected,
             ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Start with Windows",
-                _toggle_autostart,
-                checked=lambda _item: self._is_autostart_enabled(),
-                enabled=lambda _item: self._is_autostart_supported(),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", _quit),
+        ]
+        if self._on_open_downloads is not None:
+            menu_items.append(pystray.MenuItem("Open Downloads Folder", _open_downloads))
+        menu_items.extend(
+            [
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Start with Windows",
+                    _toggle_autostart,
+                    checked=lambda _item: self._is_autostart_enabled(),
+                    enabled=lambda _item: self._is_autostart_supported(),
+                ),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Quit", _quit),
+            ]
         )
+        menu = pystray.Menu(*menu_items)
 
         self._icon = pystray.Icon(
             "DigitalKeyboard",

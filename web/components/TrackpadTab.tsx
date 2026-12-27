@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ClientMessage } from "@/lib/protocol";
+import { triggerHaptic } from "@/lib/settings";
 
 interface TrackpadTabProps {
   send: (msg: ClientMessage) => boolean;
+  naturalScroll?: boolean;
+  tapToClick?: boolean;
 }
 
 const SENSITIVITY_KEY = "digital_keyboard_trackpad_sensitivity";
@@ -16,13 +19,11 @@ const TWO_FINGER_TAP_MAX_MOVE_PX = 16;
 const LONG_PRESS_MS = 500;
 const SCROLL_STEP_PX = 18;
 
-function vibrate(ms = 12) {
-  if (typeof navigator !== "undefined" && navigator.vibrate) {
-    navigator.vibrate(ms);
-  }
-}
-
-export function TrackpadTab({ send }: TrackpadTabProps) {
+export function TrackpadTab({
+  send,
+  naturalScroll = true,
+  tapToClick = true,
+}: TrackpadTabProps) {
   const [sensitivity, setSensitivity] = useState<number>(() => {
     if (typeof window === "undefined") return DEFAULT_SENSITIVITY;
     const saved = Number(window.localStorage.getItem(SENSITIVITY_KEY));
@@ -78,7 +79,7 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
   };
 
   const toggleDragLock = () => {
-    vibrate(14);
+    triggerHaptic(14);
     setDragLock((prev) => {
       const next = !prev;
       send({
@@ -117,7 +118,7 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
       longPressTimerRef.current = window.setTimeout(() => {
         if (touchCountPeakRef.current === 1 && totalMoveRef.current < TAP_MAX_MOVE_PX) {
           longPressTriggeredRef.current = true;
-          vibrate(24);
+          triggerHaptic(24);
           send({ type: "mouse_click", button: "right", action: "click" });
           setGestureHint("Right click");
         }
@@ -172,8 +173,8 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
         if (stepsY !== 0 || stepsX !== 0) {
           scrollAccumYRef.current -= stepsY * SCROLL_STEP_PX;
           scrollAccumXRef.current -= stepsX * SCROLL_STEP_PX;
-          // Natural two-finger scroll direction
-          send({ type: "scroll", dx: stepsX, dy: stepsY });
+          const dir = naturalScroll ? 1 : -1;
+          send({ type: "scroll", dx: stepsX * dir, dy: stepsY * dir });
         }
       }
       lastTwoMidRef.current = mid;
@@ -190,8 +191,13 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
     const moved = totalMoveRef.current;
 
     if (!longPressTriggeredRef.current) {
-      if (peak === 1 && duration <= TAP_MAX_MS && moved <= TAP_MAX_MOVE_PX) {
-        vibrate(10);
+      if (
+        tapToClick &&
+        peak === 1 &&
+        duration <= TAP_MAX_MS &&
+        moved <= TAP_MAX_MOVE_PX
+      ) {
+        triggerHaptic(10);
         send({ type: "mouse_click", button: "left", action: "click" });
         setGestureHint("Left click");
       } else if (
@@ -199,7 +205,7 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
         duration <= TWO_FINGER_TAP_MAX_MS &&
         moved <= TWO_FINGER_TAP_MAX_MOVE_PX
       ) {
-        vibrate(16);
+        triggerHaptic(16);
         send({ type: "mouse_click", button: "right", action: "click" });
         setGestureHint("Right click");
       }
@@ -302,7 +308,7 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
-            vibrate(12);
+            triggerHaptic(12);
             send({ type: "mouse_click", button: "left", action: "down" });
           }}
           onPointerUp={(e) => {
@@ -324,7 +330,7 @@ export function TrackpadTab({ send }: TrackpadTabProps) {
         <button
           type="button"
           onClick={() => {
-            vibrate(14);
+            triggerHaptic(14);
             send({ type: "mouse_click", button: "right", action: "click" });
             setGestureHint("Right click");
           }}

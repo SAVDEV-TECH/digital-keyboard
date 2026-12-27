@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerMessage } from "./protocol";
+import type { ClientMessage, ServerMessage, SystemAction } from "./protocol";
 
 const TOKEN_STORAGE_KEY = "digital_keyboard_session_token";
 const REMEMBERED_STORAGE_KEY = "digital_keyboard_session_remembered";
@@ -24,6 +24,14 @@ export interface ClipboardSyncFeedback {
   at: number;
 }
 
+export interface SystemFeedback {
+  action: SystemAction;
+  ok: boolean;
+  message: string;
+  brightness?: number | null;
+  at: number;
+}
+
 export interface SubmitPinOptions {
   remember?: boolean;
   deviceName?: string;
@@ -33,6 +41,8 @@ export interface AgentSocketState {
   status: ConnectionStatus;
   hasPairedOnce: boolean;
   hasSavedToken: boolean;
+  sessionToken: string | null;
+  isEncrypted: boolean;
   remembered: boolean;
   deviceName: string;
   hostname: string;
@@ -44,6 +54,7 @@ export interface AgentSocketState {
   laptopClipboard: string | null;
   clipboardUpdatedAt: number | null;
   clipboardFeedback: ClipboardSyncFeedback | null;
+  systemFeedback: SystemFeedback | null;
   submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
@@ -58,6 +69,20 @@ function getWebSocketUrl(): string {
   }
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}/ws`;
+}
+
+export function getAgentHttpBaseUrl(): string {
+  const devOverride = process.env.NEXT_PUBLIC_AGENT_WS;
+  if (devOverride && devOverride.trim().length > 0) {
+    try {
+      const parsed = new URL(devOverride.trim());
+      const proto = parsed.protocol === "wss:" ? "https:" : "http:";
+      return `${proto}//${parsed.host}`;
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 export function detectDefaultDeviceName(): string {
@@ -136,6 +161,8 @@ export function useAgentSocket(options?: {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [hasPairedOnce, setHasPairedOnce] = useState<boolean>(false);
   const [hasSavedToken, setHasSavedToken] = useState<boolean>(false);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [isEncrypted, setIsEncrypted] = useState<boolean>(false);
   const [remembered, setRemembered] = useState<boolean>(false);
   const [deviceName, setDeviceName] = useState<string>("Phone");
   const [hostname, setHostname] = useState<string>("");
@@ -148,6 +175,7 @@ export function useAgentSocket(options?: {
   const [clipboardUpdatedAt, setClipboardUpdatedAt] = useState<number | null>(null);
   const [clipboardFeedback, setClipboardFeedback] =
     useState<ClipboardSyncFeedback | null>(null);
+  const [systemFeedback, setSystemFeedback] = useState<SystemFeedback | null>(null);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -277,6 +305,7 @@ export function useAgentSocket(options?: {
       const queuedAuth = pendingAuthRef.current;
       const storedToken = loadStoredToken();
       const storedName = loadStoredDeviceName();
+      setIsEncrypted(url.startsWith("wss://"));
       setDeviceName(storedName);
       setHasSavedToken(Boolean(storedToken));
       rememberedRef.current = loadStoredRemembered();
@@ -346,6 +375,17 @@ export function useAgentSocket(options?: {
         return;
       }
 
+      if (msg.type === "system_result") {
+        setSystemFeedback({
+          action: msg.action,
+          ok: msg.ok,
+          message: msg.message,
+          brightness: msg.brightness,
+          at: Date.now(),
+        });
+        return;
+      }
+
       if (msg.type === "auth_result") {
         setIsAuthenticating(false);
         if (msg.ok) {
@@ -357,6 +397,7 @@ export function useAgentSocket(options?: {
             saveStoredDeviceName(msg.device_name);
             setDeviceName(msg.device_name);
           }
+          setSessionToken(msg.token);
           setHasSavedToken(true);
           setRemembered(isRemembered);
           setHostname(msg.hostname);
@@ -369,6 +410,7 @@ export function useAgentSocket(options?: {
           startHeartbeat(ws);
         } else {
           authenticatedRef.current = false;
+          setSessionToken(null);
           setHasPairedOnce(false);
           setStatus("needs_pin");
           if (msg.reason === "invalid_token") {
@@ -398,6 +440,7 @@ export function useAgentSocket(options?: {
           }
           manualDisconnectRef.current = true;
           authenticatedRef.current = false;
+          setSessionToken(null);
           setHasPairedOnce(false);
           setNotice(msg.message);
           setStatus("disconnected");
@@ -551,6 +594,7 @@ export function useAgentSocket(options?: {
     }
     clearTimers();
     closeCurrentSocket();
+    setSessionToken(null);
     setHasPairedOnce(false);
     setNotice(
       rememberedRef.current
@@ -564,6 +608,7 @@ export function useAgentSocket(options?: {
   const forgetSavedSession = useCallback(() => {
     clearStoredToken();
     rememberedRef.current = false;
+    setSessionToken(null);
     setHasSavedToken(false);
     setRemembered(false);
     setNotice(null);
@@ -583,6 +628,8 @@ export function useAgentSocket(options?: {
     status,
     hasPairedOnce,
     hasSavedToken,
+    sessionToken,
+    isEncrypted,
     remembered,
     deviceName,
     hostname,
@@ -594,6 +641,7 @@ export function useAgentSocket(options?: {
     laptopClipboard,
     clipboardUpdatedAt,
     clipboardFeedback,
+    systemFeedback,
     submitPin,
     send,
     disconnect,

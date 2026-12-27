@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ModifierKeyName } from "@/lib/protocol";
+import { triggerHaptic } from "@/lib/settings";
 import { diffToMessages } from "@/lib/textDiff";
 import { useRepeatAction } from "@/lib/useRepeatAction";
 
@@ -11,10 +12,60 @@ interface TypeTabProps {
   onToggleModifier: (mod: ModifierKeyName) => void;
 }
 
-function vibrate(ms = 10) {
-  if (typeof navigator !== "undefined" && navigator.vibrate) {
-    navigator.vibrate(ms);
-  }
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0?: { transcript?: string };
+    };
+  };
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+const QUICK_SYMBOLS: string[] = [
+  "₦",
+  "$",
+  "€",
+  "£",
+  "¥",
+  "°",
+  "±",
+  "×",
+  "÷",
+  "→",
+  "←",
+  "✓",
+  "•",
+  "—",
+  "👍",
+  "🎉",
+  "🔥",
+  "❤️",
+  "😂",
+  "🙏",
+];
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
 function RepeatButton({
@@ -55,17 +106,127 @@ export function TypeTab({
   const [maskCompose, setMaskCompose] = useState(false);
   const [sentFeedback, setSentFeedback] = useState(false);
 
+  const [isListening, setIsListening] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [interimVoice, setInterimVoice] = useState<string>("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors on unmount
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
   const tapKey = useCallback(
     (key: string) => {
-      vibrate(10);
+      triggerHaptic(10);
       send({ type: "key", key, action: "tap" });
     },
     [send],
   );
 
   const sendSingleBackspace = useCallback(() => {
+    triggerHaptic(8);
     send({ type: "backspace", count: 1 });
   }, [send]);
+
+  const sendQuickSymbol = (sym: string) => {
+    triggerHaptic(10);
+    if (mode === "compose") {
+      setComposeText((prev) => prev + sym);
+    } else {
+      send({ type: "text", value: sym });
+    }
+  };
+
+  const toggleVoiceDictation = () => {
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+      setIsListening(false);
+      setInterimVoice("");
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNotice(
+        "Browser voice API unavailable here. Tap the mic on your phone keyboard, or use the HTTPS QR code.",
+      );
+      return;
+    }
+
+    setVoiceNotice(null);
+    triggerHaptic(14);
+
+    try {
+      const rec = new Ctor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang =
+        (typeof navigator !== "undefined" && navigator.language) || "en-US";
+
+      rec.onresult = (ev) => {
+        let interim = "";
+        let finalized = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const item = ev.results[i];
+          const transcript = item[0]?.transcript ?? "";
+          if (item.isFinal) {
+            finalized += transcript;
+          } else {
+            interim += transcript;
+          }
+        }
+        setInterimVoice(interim);
+        if (finalized.trim()) {
+          const chunk = `${finalized.trim()} `;
+          if (mode === "compose") {
+            setComposeText((prev) => prev + chunk);
+          } else {
+            send({ type: "text", value: chunk });
+          }
+        }
+      };
+
+      rec.onerror = (ev) => {
+        setIsListening(false);
+        setInterimVoice("");
+        recognitionRef.current = null;
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          setVoiceNotice(
+            "Microphone permission blocked (often requires HTTPS). Enable the HTTPS QR toggle on your laptop or use your phone keyboard's mic.",
+          );
+        } else if (ev.error !== "aborted" && ev.error !== "no-speech") {
+          setVoiceNotice(`Voice dictation stopped (${ev.error ?? "error"}).`);
+        }
+      };
+
+      rec.onend = () => {
+        setIsListening(false);
+        setInterimVoice("");
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = rec;
+      rec.start();
+      setIsListening(true);
+    } catch {
+      setIsListening(false);
+      setVoiceNotice(
+        "Could not start voice dictation. Try your phone keyboard's mic or enable HTTPS on the laptop.",
+      );
+    }
+  };
 
   const handleLiveChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextValue = e.target.value;
@@ -108,14 +269,14 @@ export function TypeTab({
   };
 
   const handleResetLiveBox = () => {
-    vibrate(8);
+    triggerHaptic(8);
     prevLiveTextRef.current = "";
     setLiveText("");
   };
 
   const handleSendCompose = () => {
     if (!composeText) return;
-    vibrate(14);
+    triggerHaptic(14);
     const messages = diffToMessages("", composeText);
     for (const msg of messages) {
       send(msg);
@@ -131,9 +292,9 @@ export function TypeTab({
   return (
     <section
       aria-label="Type tab"
-      className="flex h-full flex-col gap-2.5 overflow-hidden"
+      className="flex h-full flex-col gap-2 overflow-hidden"
     >
-      {/* Mode switcher: Live vs Compose */}
+      {/* Mode switcher: Live vs Compose + Voice dictation button */}
       <div className="flex shrink-0 items-center justify-between gap-2">
         <div
           role="radiogroup"
@@ -145,7 +306,7 @@ export function TypeTab({
             role="radio"
             aria-checked={mode === "live"}
             onClick={() => {
-              vibrate(8);
+              triggerHaptic(8);
               setMode("live");
             }}
             className={`h-9 rounded-lg text-sm font-medium transition-colors ${
@@ -161,7 +322,7 @@ export function TypeTab({
             role="radio"
             aria-checked={mode === "compose"}
             onClick={() => {
-              vibrate(8);
+              triggerHaptic(8);
               setMode("compose");
             }}
             className={`h-9 rounded-lg text-sm font-medium transition-colors ${
@@ -174,16 +335,49 @@ export function TypeTab({
           </button>
         </div>
 
+        <button
+          type="button"
+          aria-pressed={isListening}
+          aria-label={isListening ? "Stop voice dictation" : "Voice dictation"}
+          onClick={toggleVoiceDictation}
+          className={`flex h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors active:scale-95 ${
+            isListening
+              ? "border-red-500 bg-red-600 text-white animate-pulse"
+              : "border-zinc-800 bg-zinc-900 text-zinc-200 active:bg-zinc-800"
+          }`}
+        >
+          <span aria-hidden="true">{isListening ? "⏹" : "🎤"}</span>
+          <span>{isListening ? "Stop" : "Voice"}</span>
+        </button>
+
         {mode === "live" && liveText.length > 0 && (
           <button
             type="button"
             onClick={handleResetLiveBox}
-            className="h-11 shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 px-3 text-xs font-medium text-zinc-400 active:bg-zinc-800"
+            className="h-11 shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-400 active:bg-zinc-800"
           >
-            Clear box
+            Clear
           </button>
         )}
       </div>
+
+      {/* Live voice interim preview or notice */}
+      {(isListening || voiceNotice) && (
+        <div
+          role="status"
+          className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs ${
+            isListening
+              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+          }`}
+        >
+          {isListening
+            ? interimVoice
+              ? `Hearing: "${interimVoice}"`
+              : "Listening… speak naturally to type on your laptop."
+            : voiceNotice}
+        </div>
+      )}
 
       {/* Main typing box */}
       {mode === "live" ? (
@@ -194,11 +388,11 @@ export function TypeTab({
             onChange={handleLiveChange}
             onKeyDown={handleLiveKeyDown}
             onBeforeInput={handleLiveBeforeInput}
-            placeholder="Tap here to type live on your laptop…&#10;&#10;Autocorrect, swipe typing, emoji, and ₦ are synced automatically."
+            placeholder="Tap here to type live on your laptop…&#10;&#10;Autocorrect, swipe typing, voice dictation, emoji, and ₦ are synced automatically."
             autoCapitalize="sentences"
             autoCorrect="on"
             spellCheck
-            className="min-h-0 w-full flex-1 resize-none rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
+            className="min-h-0 w-full flex-1 resize-none rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
           />
         </div>
       ) : (
@@ -211,7 +405,7 @@ export function TypeTab({
               onChange={(e) => setComposeText(e.target.value)}
               placeholder="Type password privately, then tap Send…"
               autoComplete="off"
-              className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 text-base text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
+              className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-base text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
             />
           ) : (
             <textarea
@@ -222,7 +416,7 @@ export function TypeTab({
               autoCapitalize="sentences"
               autoCorrect="on"
               spellCheck
-              className="min-h-0 w-full flex-1 resize-none rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
+              className="min-h-0 w-full flex-1 resize-none rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
             />
           )}
 
@@ -252,7 +446,7 @@ export function TypeTab({
               type="button"
               disabled={!composeText}
               onClick={() => setComposeText("")}
-              className="h-12 rounded-xl border border-zinc-800 bg-zinc-900 text-sm font-medium text-zinc-300 active:bg-zinc-800 disabled:opacity-40"
+              className="h-11 rounded-xl border border-zinc-800 bg-zinc-900 text-sm font-medium text-zinc-300 active:bg-zinc-800 disabled:opacity-40"
             >
               Clear
             </button>
@@ -260,13 +454,30 @@ export function TypeTab({
               type="button"
               disabled={!composeText}
               onClick={handleSendCompose}
-              className="col-span-2 h-12 rounded-xl bg-emerald-600 text-sm font-semibold text-white active:scale-[0.98] active:bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500"
+              className="col-span-2 h-11 rounded-xl bg-emerald-600 text-sm font-semibold text-white active:scale-[0.98] active:bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500"
             >
               {sentFeedback ? "Sent!" : "Send to Laptop"}
             </button>
           </div>
         </div>
       )}
+
+      {/* Quick 1-tap currency, symbol & emoji bar */}
+      <div
+        aria-label="Quick symbols and currencies"
+        className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto py-0.5"
+      >
+        {QUICK_SYMBOLS.map((sym) => (
+          <button
+            key={sym}
+            type="button"
+            onClick={() => sendQuickSymbol(sym)}
+            className="flex h-9 min-w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 text-sm font-medium text-zinc-100 select-none active:scale-95 active:bg-zinc-800"
+          >
+            {sym}
+          </button>
+        ))}
+      </div>
 
       {/* Quick key row above keyboard: Esc, Tab, Ctrl, Alt, Backspace, Enter + Arrows */}
       <div className="flex shrink-0 flex-col gap-1.5">
@@ -289,7 +500,7 @@ export function TypeTab({
             type="button"
             aria-pressed={heldModifiers.ctrl}
             onClick={() => {
-              vibrate(10);
+              triggerHaptic(10);
               onToggleModifier("ctrl");
             }}
             className={`flex h-11 items-center justify-center rounded-xl border text-xs font-semibold active:scale-95 ${
@@ -304,7 +515,7 @@ export function TypeTab({
             type="button"
             aria-pressed={heldModifiers.alt}
             onClick={() => {
-              vibrate(10);
+              triggerHaptic(10);
               onToggleModifier("alt");
             }}
             className={`flex h-11 items-center justify-center rounded-xl border text-xs font-semibold active:scale-95 ${

@@ -89,6 +89,17 @@ export type MouseButton = "left" | "right" | "middle";
 
 export type MouseClickAction = "click" | "down" | "up";
 
+export type SystemAction =
+  | "lock"
+  | "sleep"
+  | "restart"
+  | "shutdown"
+  | "cancel_shutdown"
+  | "brightness_get"
+  | "brightness_up"
+  | "brightness_down"
+  | "brightness_set";
+
 export type ClientMessage =
   | {
       type: "auth";
@@ -106,6 +117,7 @@ export type ClientMessage =
   | { type: "scroll"; dx?: number; dy: number }
   | { type: "clipboard_set"; value: string }
   | { type: "clipboard_get" }
+  | { type: "system"; action: SystemAction; value?: number; confirm?: boolean }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -129,6 +141,13 @@ export type ServerMessage =
   | { type: "pong" }
   | { type: "clipboard"; value: string }
   | { type: "clipboard_result"; ok: boolean; message?: string }
+  | {
+      type: "system_result";
+      action: SystemAction;
+      ok: boolean;
+      message: string;
+      brightness?: number | null;
+    }
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";

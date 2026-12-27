@@ -21,7 +21,7 @@ class UIEvent:
 
 
 class AgentWindow:
-    """Tkinter desktop window displaying QR code, PIN, remembered phones, autostart, and controls."""
+    """Tkinter desktop window displaying QR code, HTTPS toggle, PIN, remembered phones, downloads, and controls."""
 
     def __init__(
         self,
@@ -31,6 +31,11 @@ class AgentWindow:
         on_disconnect: Callable[[], None],
         on_new_pin: Callable[[], str],
         on_stop: Callable[[], None],
+        https_url: str | None = None,
+        tls_fingerprint: str = "",
+        initial_prefer_https: bool = False,
+        on_url_mode_change: Callable[[bool], None] | None = None,
+        on_open_downloads: Callable[[], None] | None = None,
         on_forget_all: Callable[[], int] | None = None,
         on_toggle_autostart: Callable[[bool], bool] | None = None,
         initial_devices: list[str] | None = None,
@@ -42,18 +47,25 @@ class AgentWindow:
         import tkinter as tk
 
         self._tk = tk
-        self._url = url
+        self._http_url = url
+        self._https_url = https_url
+        self._tls_fingerprint = tls_fingerprint
         self._on_disconnect = on_disconnect
         self._on_new_pin = on_new_pin
         self._on_stop = on_stop
+        self._on_url_mode_change = on_url_mode_change
+        self._on_open_downloads = on_open_downloads
         self._on_forget_all = on_forget_all
         self._on_toggle_autostart = on_toggle_autostart
         self._minimize_to_tray = minimize_to_tray
         self._events: queue.Queue[UIEvent] = queue.Queue()
         self._closing = False
 
+        use_https_now = bool(initial_prefer_https and https_url)
+        initial_url = https_url if (use_https_now and https_url) else url
+
         self.root = tk.Tk()
-        self.root.title("Digital Keyboard Agent v2")
+        self.root.title("Digital Keyboard Agent v3")
         self.root.configure(bg="#09090b")
         self.root.resizable(False, False)
         self.root.protocol(
@@ -61,27 +73,16 @@ class AgentWindow:
             self._handle_hide_to_tray if minimize_to_tray else self._handle_stop,
         )
 
-        # Build QR code image
-        qr = qrcode.QRCode(
-            version=None,
-            error_correction=qrcode.constants.ERROR_CORRECT_M,
-            box_size=7,
-            border=2,
-        )
-        qr.add_data(url)
-        qr.make(fit=True)
-        pil_img = qr.make_image(fill_color="#09090b", back_color="#ffffff").convert("RGB")
-        pil_img = pil_img.resize((200, 200), Image.Resampling.NEAREST)
-        self._qr_photo = ImageTk.PhotoImage(pil_img)
+        self._qr_photo = self._build_qr_photo(initial_url)
 
-        container = tk.Frame(self.root, bg="#09090b", padx=22, pady=18)
+        container = tk.Frame(self.root, bg="#09090b", padx=22, pady=16)
         container.pack(fill="both", expand=True)
 
         # Header
         tk.Label(
             container,
-            text="Digital Keyboard",
-            font=("Segoe UI", 16, "bold"),
+            text="Digital Keyboard v3",
+            font=("Segoe UI", 15, "bold"),
             fg="#f4f4f5",
             bg="#09090b",
         ).pack(anchor="center")
@@ -92,7 +93,7 @@ class AgentWindow:
             font=("Segoe UI", 9),
             fg="#a1a1aa",
             bg="#09090b",
-        ).pack(anchor="center", pady=(2, 10))
+        ).pack(anchor="center", pady=(2, 8))
 
         # Status badge
         self._status_frame = tk.Frame(
@@ -101,9 +102,9 @@ class AgentWindow:
             highlightbackground="#27272a",
             highlightthickness=1,
             padx=12,
-            pady=8,
+            pady=7,
         )
-        self._status_frame.pack(fill="x", pady=(0, 12))
+        self._status_frame.pack(fill="x", pady=(0, 10))
 
         self._status_dot = tk.Label(
             self._status_frame,
@@ -125,8 +126,9 @@ class AgentWindow:
 
         # QR Card
         qr_card = tk.Frame(container, bg="#ffffff", padx=8, pady=8)
-        qr_card.pack(anchor="center", pady=(0, 10))
-        tk.Label(qr_card, image=self._qr_photo, bg="#ffffff").pack()
+        qr_card.pack(anchor="center", pady=(0, 8))
+        self._qr_label = tk.Label(qr_card, image=self._qr_photo, bg="#ffffff")
+        self._qr_label.pack()
 
         tk.Label(
             container,
@@ -136,13 +138,44 @@ class AgentWindow:
             bg="#09090b",
         ).pack(anchor="center")
 
-        tk.Label(
+        self._url_label = tk.Label(
             container,
-            text=url,
+            text=initial_url,
             font=("Consolas", 10, "bold"),
-            fg="#38bdf8",
+            fg="#10b981" if use_https_now else "#38bdf8",
             bg="#09090b",
-        ).pack(anchor="center", pady=(2, 12))
+        )
+        self._url_label.pack(anchor="center", pady=(2, 4))
+
+        self._tls_hint_label = tk.Label(
+            container,
+            text="",
+            font=("Segoe UI", 8),
+            fg="#a1a1aa",
+            bg="#09090b",
+            wraplength=280,
+            justify="center",
+        )
+        self._tls_hint_label.pack(anchor="center", pady=(0, 6))
+
+        # HTTPS toggle
+        self._https_var = tk.BooleanVar(value=use_https_now)
+        self._https_chk = tk.Checkbutton(
+            container,
+            text="Encrypted HTTPS / WSS QR (shared Wi-Fi)",
+            variable=self._https_var,
+            command=self._handle_toggle_https,
+            state="normal" if https_url else "disabled",
+            font=("Segoe UI", 9),
+            fg="#d4d4d8",
+            bg="#09090b",
+            activebackground="#09090b",
+            activeforeground="#ffffff",
+            selectcolor="#18181b",
+            disabledforeground="#52525b",
+            cursor="hand2" if https_url else "arrow",
+        )
+        self._https_chk.pack(anchor="w", pady=(0, 8))
 
         # PIN Card
         pin_card = tk.Frame(
@@ -151,9 +184,9 @@ class AgentWindow:
             highlightbackground="#27272a",
             highlightthickness=1,
             padx=16,
-            pady=8,
+            pady=7,
         )
-        pin_card.pack(fill="x", pady=(0, 10))
+        pin_card.pack(fill="x", pady=(0, 8))
 
         tk.Label(
             pin_card,
@@ -179,9 +212,9 @@ class AgentWindow:
             highlightbackground="#27272a",
             highlightthickness=1,
             padx=12,
-            pady=8,
+            pady=7,
         )
-        devices_card.pack(fill="x", pady=(0, 10))
+        devices_card.pack(fill="x", pady=(0, 8))
 
         devices_top = tk.Frame(devices_card, bg="#18181b")
         devices_top.pack(fill="x")
@@ -223,13 +256,16 @@ class AgentWindow:
             justify="left",
             anchor="w",
         )
-        self._devices_list_label.pack(fill="x", pady=(4, 0))
+        self._devices_list_label.pack(fill="x", pady=(3, 0))
 
-        # Start with Windows toggle
+        # Start with Windows + Open Downloads row
+        opts_row = tk.Frame(container, bg="#09090b")
+        opts_row.pack(fill="x", pady=(0, 6))
+
         self._autostart_var = tk.BooleanVar(value=initial_autostart)
         self._autostart_chk = tk.Checkbutton(
-            container,
-            text="Start with Windows (minimized to tray)",
+            opts_row,
+            text="Start with Windows",
             variable=self._autostart_var,
             command=self._handle_toggle_autostart,
             state="normal" if autostart_supported else "disabled",
@@ -242,9 +278,25 @@ class AgentWindow:
             disabledforeground="#52525b",
             cursor="hand2" if autostart_supported else "arrow",
         )
-        self._autostart_chk.pack(anchor="w", pady=(0, 8))
+        self._autostart_chk.pack(side="left")
 
-        # Notice area (for takeovers / lockouts / status messages)
+        if on_open_downloads is not None:
+            tk.Button(
+                opts_row,
+                text="Downloads",
+                command=on_open_downloads,
+                font=("Segoe UI", 8, "bold"),
+                fg="#38bdf8",
+                bg="#18181b",
+                activebackground="#27272a",
+                activeforeground="#7dd3fc",
+                relief="flat",
+                padx=8,
+                pady=3,
+                cursor="hand2",
+            ).pack(side="right")
+
+        # Notice area
         self._notice_label = tk.Label(
             container,
             text="",
@@ -254,7 +306,7 @@ class AgentWindow:
             wraplength=280,
             justify="center",
         )
-        self._notice_label.pack(fill="x", pady=(0, 8))
+        self._notice_label.pack(fill="x", pady=(0, 6))
 
         # Action buttons
         btn_row = tk.Frame(container, bg="#09090b")
@@ -321,9 +373,10 @@ class AgentWindow:
             font=("Segoe UI", 8),
             fg="#71717a",
             bg="#09090b",
-        ).pack(anchor="center", pady=(10, 0))
+        ).pack(anchor="center", pady=(8, 0))
 
         self._update_devices_display(tuple(initial_devices or ()))
+        self._refresh_tls_hint(use_https_now)
 
         if start_minimized and minimize_to_tray:
             self.root.withdraw()
@@ -331,8 +384,45 @@ class AgentWindow:
         self.root.after(100, self._poll_events)
 
     @staticmethod
+    def _build_qr_photo(url: str) -> ImageTk.PhotoImage:
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=7,
+            border=2,
+        )
+        qr.add_data(url)
+        qr.make(fit=True)
+        pil_img = qr.make_image(fill_color="#09090b", back_color="#ffffff").convert("RGB")
+        pil_img = pil_img.resize((190, 190), Image.Resampling.NEAREST)
+        return ImageTk.PhotoImage(pil_img)
+
+    @staticmethod
     def _format_pin(pin: str) -> str:
         return f"{pin[:3]} {pin[3:]}" if len(pin) == 6 else pin
+
+    def _refresh_tls_hint(self, use_https: bool) -> None:
+        if use_https and self._https_url:
+            fp_text = f" · Cert {self._tls_fingerprint}" if self._tls_fingerprint else ""
+            self._tls_hint_label.configure(
+                text=f"Encrypted TLS · Tap Advanced → Proceed once on phone{fp_text}",
+                fg="#34d399",
+            )
+        else:
+            self._tls_hint_label.configure(text="")
+
+    def _handle_toggle_https(self) -> None:
+        use_https = bool(self._https_var.get() and self._https_url)
+        target_url = self._https_url if (use_https and self._https_url) else self._http_url
+        self._qr_photo = self._build_qr_photo(target_url)
+        self._qr_label.configure(image=self._qr_photo)
+        self._url_label.configure(
+            text=target_url,
+            fg="#10b981" if use_https else "#38bdf8",
+        )
+        self._refresh_tls_hint(use_https)
+        if self._on_url_mode_change is not None:
+            self._on_url_mode_change(use_https)
 
     def push_event(self, event: UIEvent) -> None:
         """Thread-safe method for background server or tray to update the UI."""

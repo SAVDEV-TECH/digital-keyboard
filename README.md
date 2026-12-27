@@ -1,6 +1,6 @@
 # Digital Keyboard
 
-Turn any phone into a full Wi-Fi keyboard, trackpad, media remote, macro pad, clipboard bridge, and presentation clicker for your Windows laptop — no phone app install, no internet needed, and no Node.js or Python needed when running the packaged `.exe`.
+Turn any phone into a full Wi-Fi keyboard, trackpad, media remote, numpad, file sender, macro pad, clipboard bridge, presentation clicker, and system remote for your Windows laptop — no phone app install, no internet needed, and no Node.js or Python needed when running the packaged `.exe`.
 
 ## Quick Start (Recommended — Standalone Windows `.exe`)
 
@@ -17,41 +17,39 @@ Turn any phone into a full Wi-Fi keyboard, trackpad, media remote, macro pad, cl
 
 ## Features
 
-- **PIN Pairing, Remembered Phones & Security**
+- **PIN Pairing, Remembered Phones & Encrypted HTTPS/WSS Mode (v3)**
   - Fresh random 6-digit PIN every time the agent starts; locks pairing for 60 seconds after 5 wrong PIN attempts.
-  - **Remember paired phones (v2):** Check **Remember this phone** to store a SHA-256 hashed device token in `%APPDATA%\DigitalKeyboard\paired_devices.json` so your phone reconnects automatically across agent restarts without retyping the PIN.
-  - Desktop window shows remembered phones and includes a **Forget all** button to revoke all saved devices immediately.
-  - Only **one phone** can control the laptop at a time — if a second phone connects, the first is disconnected with a notice.
-  - All held modifier keys and mouse buttons are released automatically on disconnect or agent stop.
-- **Start with Windows & System Tray (v2)**
-  - Closing the desktop window minimizes the agent quietly to the **Windows system tray** with a live connection status dot.
-  - Right-click the tray icon to **Show**, **Copy URL**, **Copy PIN**, **Disconnect Phone**, toggle **Start with Windows** (`HKCU\...\Run` with `--minimized`), or **Quit**.
-- **Type Tab**
-  - **Live mode:** Unicode-aware text diff (`web/lib/textDiff.ts`) so phone autocorrect, swipe typing, emoji, and symbols like `₦` stay in sync with your laptop.
-  - **Compose mode:** Type a full sentence or masked password first, then tap **Send to Laptop**.
-  - Quick row with `Esc`, `Tab`, holdable `Ctrl` / `Alt`, repeatable `⌫` Backspace, `Enter`, and repeatable arrow keys (~12 repeats/sec when held).
-- **Keys Tab**
-  - Holdable modifiers (`Ctrl`, `Alt`, `Shift`, `Win`), `F1`–`F12`, navigation/system keys (`Ins`, `Del`, `Home`, `End`, `PgUp`, `PgDn`, `PrtSc`, `Caps`, `Space`, `Enter`), and repeatable arrows.
-- **Shortcuts Tab**
-  - One-tap buttons for **Copy**, **Paste**, **Cut**, **Undo**, **Redo**, **Save**, **Select All**, **Find**, **Alt+Tab**, **Task View**, **Show Desktop**, and **Lock Screen**.
-- **Trackpad Tab**
-  - Drag to move, tap to click, double-tap to double-click, long-press or two-finger tap to right-click, two-finger drag to scroll, adjustable speed slider, **Drag Lock** toggle, and dedicated Left/Right click buttons.
-- **More Tab (v2)**
-  - **Media:** Large **Play / Pause**, **Previous / Next track**, **Mute**, and press-and-hold **Volume − / +** controls.
-  - **Macros:** Create, edit, and delete one-tap custom buttons for text snippets (email address, boilerplate replies, code snippets, with optional auto-Enter) or custom keyboard shortcuts — saved in your phone browser.
-  - **Clipboard Sync:** Push text from phone → laptop clipboard (with optional immediate `Ctrl+V` paste) and fetch text from laptop → phone with one-tap copy (includes a fallback for plain HTTP LAN URLs).
-  - **Slides (Presentation Mode):** Huge thumb-friendly **Next Slide** and **Previous Slide** buttons, **Start (F5)**, **From Current (Shift+F5)**, **Blank (B)**, **End (Esc)**, Arrow vs. PgUp/PgDn toggle, and a **Full Screen** clicker overlay.
+  - **Remember paired phones:** Stores SHA-256 hashed device tokens in `%APPDATA%\DigitalKeyboard\paired_devices.json` so trusted phones reconnect across restarts without re-entering the PIN. Revoke anytime with **Forget all**.
+  - **Encrypted HTTPS / WSS mode (v3):** Auto-generates a local self-signed ECDSA TLS certificate for your laptop's LAN IP and listens on port `8766` alongside HTTP (`8765`). Check **Encrypted HTTPS / WSS QR (shared Wi-Fi)** in the desktop window to switch the QR code to `https://` for encrypted typing, native browser clipboard API, and microphone dictation (tap *Advanced → Proceed* once on your phone).
+  - Only **one phone** can control the laptop at a time, and all held keys/mouse buttons are released automatically on disconnect, sleep/lock, or stop.
+- **Start with Windows & System Tray**
+  - Closing the desktop window minimizes quietly to the **Windows system tray** with a live connection status dot.
+  - Right-click the tray icon to **Show**, **Copy URL**, **Copy PIN**, **Disconnect Phone**, **Open Downloads Folder**, toggle **Start with Windows** (`--minimized`), or **Quit**.
+- **Type Tab (v3 Enhanced)**
+  - **Live mode** (Unicode-aware text diff) & **Compose mode** (full sentence or masked password).
+  - **Voice Dictation (`🎤 Voice`, v3):** Speak directly into your laptop using the browser Speech Recognition API.
+  - **Quick Symbol & Currency Bar (v3):** One-tap strip for `₦`, `$`, `€`, `£`, `¥`, `°`, `±`, `×`, `÷`, arrows, and quick emoji.
+  - Quick keys (`Esc`, `Tab`, holdable `Ctrl` / `Alt`, repeatable `⌫` Backspace, `Enter`, repeatable arrow keys).
+- **Keys, Shortcuts & Trackpad Tabs**
+  - Full holdable modifiers (`Ctrl`, `Alt`, `Shift`, `Win`), `F1`–`F12`, navigation/system keys, 12 one-tap Windows shortcuts, and a multi-touch trackpad with adjustable speed, **Drag Lock**, natural/classic scroll, and optional tap-to-click.
+- **More Tab (8 Built-in Tools)**
+  - **Media:** Play/Pause, Previous/Next track, Mute, and hold-to-repeat Volume −/+.
+  - **Numpad (v3):** Large calculator/spreadsheet keypad (`0–9`, `00`, `.`, `+ − × ÷ = ( )`, `Tab`, `Shift+Tab`, repeatable `⌫`, `Enter`).
+  - **Files (v3):** Send photos, videos, or any file (up to 100 MB each) from your phone directly to `Downloads\DigitalKeyboard` on your laptop with live upload progress bars.
+  - **Clipboard:** Two-way clipboard sync (Phone → Laptop with optional `Ctrl+V` paste, and Laptop → Phone with HTTP fallback).
+  - **Macros:** Create, edit, and delete one-tap text snippets (email, code, with optional auto-Enter) or custom keyboard shortcuts.
+  - **Slides:** Oversized Next/Previous presentation remote with `F5`, `Shift+F5`, Blank (`B`), End (`Esc`), and Full Screen mode.
+  - **System (v3):** Window snapping (**Snap Left / Right / Maximize / Minimize**), **Screen Brightness** (`−10%`, `+10%`, `25/50/75/100%`), and confirmed **Power Controls** (**Lock**, **Sleep**, **Restart**, **Shut Down** with 5-second Abort).
+  - **Settings (v3):** Switch between **Dark**, **AMOLED**, and **Light** themes, toggle haptic vibration, switch natural vs. classic trackpad scrolling, toggle tap-to-click, and view connection security.
 
 ---
 
 ## Edge Cases & Good to Know
 
-- **Admin windows & UAC prompts:** Windows blocks synthetic keystrokes into elevated (Run as Administrator) programs and UAC prompts unless `DigitalKeyboard.exe` is also run as Administrator. This is a Windows security rule, not a bug.
-- **Special characters & emoji (`₦`, accents, emoji):** Typing characters outside basic ASCII automatically falls back to copying UTF-16 text to the Windows clipboard and sending `Ctrl+V`.
-- **Phone clipboard over HTTP:** Mobile browsers sometimes restrict automatic clipboard API reads/writes on plain `http://` LAN URLs. The **Clipboard** panel includes a selectable preview box and `execCommand` fallback so copying always works cleanly.
+- **Admin windows & UAC prompts:** Windows blocks synthetic keystrokes into elevated (Run as Administrator) programs and UAC prompts unless `DigitalKeyboard.exe` is also run as Administrator.
+- **HTTPS self-signed warning:** Local LAN certificates cannot be issued by a public CA. On first visit to the `https://` URL, tap **Advanced → Proceed** on your phone browser (you can match the short certificate fingerprint shown in the laptop window).
+- **External monitors & brightness:** WMI brightness controls built-in laptop displays; external desktop monitors may report brightness control as unsupported.
 - **Phone hotspot mode (no Wi-Fi / no internet):** Turn on your phone's hotspot, connect your laptop to it, launch `DigitalKeyboard.exe`, scan the QR code, and pair as usual.
-- **Public Wi-Fi warning:** Traffic is unencrypted HTTP/WebSocket on your local network. Your PIN prevents unauthorized control, but avoid typing sensitive passwords on shared cafe/office Wi-Fi.
-- **Games:** Some full-screen games ignore OS-injected input.
 
 ---
 
@@ -60,56 +58,25 @@ Turn any phone into a full Wi-Fi keyboard, trackpad, media remote, macro pad, cl
 ```text
 digital-keyboard/
 ├── agent/
-│   ├── main.py                  # FastAPI + WebSocket server, static UI host, GUI/tray/headless runner
+│   ├── main.py                  # FastAPI + WebSocket + dual HTTP/HTTPS server + upload endpoints
 │   ├── auth.py                  # 6-digit PIN, 5-attempt 60s lockout, persistent hashed paired phones
 │   ├── autostart.py             # Windows HKCU Run registry startup registration (--minimized)
+│   ├── files.py                 # Authenticated streaming Phone -> Laptop file receiver
 │   ├── keys.py                  # Allowlisted pynput keyboard + media keys + Win32 clipboard sync
 │   ├── mouse.py                 # Relative mouse movement, clicks/drag, scroll
+│   ├── system_ctrl.py           # Safe Windows power (lock/sleep/restart/shutdown) & WMI brightness
+│   ├── tls.py                   # Auto-generated local ECDSA TLS certificate for HTTPS/WSS mode
 │   ├── tray.py                  # Windows system tray icon & menu via pystray
-│   ├── ui.py                    # Tkinter desktop window (QR, PIN, remembered phones, autostart, tray)
+│   ├── ui.py                    # Tkinter desktop window (QR, HTTPS toggle, PIN, remembered phones, downloads)
 │   ├── digital-keyboard.spec    # PyInstaller single-file .exe spec bundling web/out
 │   ├── requirements.txt
-│   └── tests/test_agent.py      # Pytest unit & WebSocket integration tests
+│   └── tests/test_agent.py      # Pytest unit & WebSocket/HTTP integration tests
 ├── web/
-│   ├── app/                     # Next.js App Router (static export -> web/out)
-│   ├── components/              # PinGate, TypeTab, KeysTab, ShortcutsTab, TrackpadTab, MoreTab + V2 panels
-│   ├── lib/                     # protocol.ts, socket.ts, textDiff.ts, macros.ts, useRepeatAction.ts, useWakeLock.ts
+│   ├── app/                     # Next.js App Router (static export -> web/out, Dark/AMOLED/Light themes)
+│   ├── components/              # PinGate, TypeTab, KeysTab, ShortcutsTab, TrackpadTab, MoreTab + 8 panels
+│   ├── lib/                     # protocol.ts, socket.ts, settings.ts, textDiff.ts, macros.ts, hooks
 │   ├── public/                  # manifest.webmanifest, icon-192.png, icon-512.png
 │   └── next.config.ts
 ├── scripts/build_windows.ps1    # Local Windows build & packaging script
 └── .github/workflows/build-windows.yml
 ```
-
----
-
-## Local Development
-
-### Run in dev mode (Next.js hot reload + Python agent)
-
-1. Start the Python agent:
-   ```powershell
-   python -m venv agent\.venv
-   agent\.venv\Scripts\pip install -r agent\requirements.txt
-   agent\.venv\Scripts\python agent\main.py
-   ```
-2. Create `web/.env.local` (git-ignored, dev only) pointing to your laptop's LAN IP:
-   ```env
-   NEXT_PUBLIC_AGENT_WS=ws://<YOUR_LAPTOP_IP>:8765/ws
-   ```
-3. Start the Next.js dev server:
-   ```powershell
-   cd web
-   npm install
-   npm run dev -- --hostname 0.0.0.0
-   ```
-4. Open `http://<YOUR_LAPTOP_IP>:3000` on your phone.
-
-### Build standalone Windows `.exe` locally
-
-Remove `web/.env.local` if present (so the production build derives the WebSocket address dynamically from `window.location.host`), then run:
-
-```powershell
-.\scripts\build_windows.ps1
-```
-
-The standalone executable is generated at `dist\DigitalKeyboard.exe`.

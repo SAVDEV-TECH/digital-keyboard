@@ -7,14 +7,15 @@ import os
 import socket
 import sys
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
 import qrcode
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 # Support running both as `python agent/main.py` and as `from agent.main import ...`
@@ -28,8 +29,11 @@ from autostart import (  # noqa: E402
     is_autostart_supported,
     set_autostart_enabled,
 )
+from files import FileReceiver, format_byte_size  # noqa: E402
 from keys import KeyController  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from system_ctrl import SystemController  # noqa: E402
+from tls import LocalTlsCert, ensure_local_tls_cert  # noqa: E402
 from ui import UIEvent  # noqa: E402
 
 
@@ -116,7 +120,7 @@ def render_qr_text(url: str) -> str:
 
 
 class AgentController:
-    """Coordinates auth, single active phone connection, clipboard sync, and input safety."""
+    """Coordinates auth, single active phone connection, clipboard, file uploads, and system controls."""
 
     def __init__(
         self,
@@ -124,16 +128,28 @@ class AgentController:
         auth: AuthManager | None = None,
         keys: KeyController | None = None,
         mouse: MouseController | None = None,
+        system: SystemController | None = None,
+        files: FileReceiver | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
         self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
         self.keys = keys or KeyController()
         self.mouse = mouse or MouseController()
+        self.system = system or SystemController()
+        self.files = files or FileReceiver()
         self._on_ui_event = on_ui_event
         self._active_ws: WebSocket | None = None
         self._active_ip: str = ""
         self._active_device_name: str = ""
+        self._tls_port: int | None = None
         self._lock = asyncio.Lock()
+
+    def set_tls_port(self, port: int | None) -> None:
+        self._tls_port = port
+
+    @property
+    def tls_port(self) -> int | None:
+        return self._tls_port
 
     def set_ui_callback(self, callback: Callable[[UIEvent], None] | None) -> None:
         self._on_ui_event = callback
@@ -287,7 +303,7 @@ class AgentController:
         return removed
 
     def handle_authenticated_message(self, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Execute a validated command. Returns reply dict for ping/clipboard/error."""
+        """Execute a validated command. Returns reply dict for ping/clipboard/system/error."""
         msg_type = payload.get("type")
 
         if msg_type == "ping":
@@ -366,20 +382,40 @@ class AgentController:
                 value = self.keys.get_clipboard()
                 return {"type": "clipboard", "value": value}
 
+            if msg_type == "system":
+                action = payload.get("action")
+                if not isinstance(action, str) or not action.strip():
+                    raise ValueError("system.action must be a string")
+                if action.strip().lower() in ("lock", "sleep", "restart", "shutdown"):
+                    self.release_all_inputs()
+                return self.system.execute(
+                    action,
+                    value=payload.get("value"),
+                    confirm=bool(payload.get("confirm", False)),
+                )
+
             return {"type": "error", "message": f"Unknown message type: {msg_type!r}"}
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
 
 
+def _extract_bearer_token(request: Request) -> str | None:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        return token or None
+    return None
+
+
 def create_app(controller: AgentController | None = None) -> FastAPI:
     agent = controller or AgentController()
-    app = FastAPI(title="Digital Keyboard Agent", version="2.0.0")
+    app = FastAPI(title="Digital Keyboard Agent", version="3.0.0")
     app.state.controller = agent
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -387,11 +423,64 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "2.0.0",
+            "version": "3.0.0",
             "hostname": socket.gethostname(),
             "connected": agent.is_connected,
             "remembered_devices": len(agent.auth.paired_devices),
+            "tls_port": agent.tls_port,
         }
+
+    @app.post("/api/upload")
+    async def upload_file(request: Request) -> JSONResponse:
+        token = _extract_bearer_token(request)
+        if not token or not agent.auth.verify_token(token).ok:
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+
+        raw_header_name = request.headers.get("x-file-name", "upload.bin")
+        decoded_name = urllib.parse.unquote(raw_header_name)
+        try:
+            record = await agent.files.save_stream(decoded_name, request.stream())
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=413,
+                content={"ok": False, "message": str(exc)},
+            )
+        except OSError as exc:
+            return JSONResponse(
+                status_code=500,
+                content={"ok": False, "message": f"Failed to save file: {exc}"},
+            )
+
+        agent.emit_ui(
+            UIEvent(
+                kind="notice",
+                message=f"Saved {record.name} ({format_byte_size(record.size)}) → Downloads\\DigitalKeyboard",
+            )
+        )
+        return JSONResponse(
+            status_code=200,
+            content={"ok": True, "file": record.to_dict()},
+        )
+
+    @app.get("/api/uploads")
+    async def list_uploads(request: Request) -> JSONResponse:
+        token = _extract_bearer_token(request)
+        if not token or not agent.auth.verify_token(token).ok:
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "folder": str(agent.files.download_dir),
+                "files": [f.to_dict() for f in agent.files.recent_files],
+            },
+        )
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
@@ -520,20 +609,40 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
     return app
 
 
-def print_startup_banner(host: str, port: int, pin: str) -> None:
+def _prepare_tls(lan_ip: str, enable_https: bool) -> LocalTlsCert | None:
+    if not enable_https:
+        return None
+    try:
+        return ensure_local_tls_cert(lan_ip)
+    except Exception:
+        return None
+
+
+def print_startup_banner(
+    host: str,
+    port: int,
+    pin: str,
+    *,
+    https_url: str | None = None,
+    prefer_https: bool = False,
+    tls_fingerprint: str = "",
+) -> None:
     lan_ip = get_lan_ip()
-    url = f"http://{lan_ip}:{port}"
+    http_url = f"http://{lan_ip}:{port}"
+    qr_url = https_url if (prefer_https and https_url) else http_url
     web_out_dir = get_web_out_dir()
     has_static_build = web_out_dir.is_dir() and (web_out_dir / "index.html").is_file()
     formatted_pin = f"{pin[:3]} {pin[3:]}"
 
     print("=" * 56)
-    print("  Digital Keyboard Agent v2.0.0")
+    print("  Digital Keyboard Agent v3.0.0")
     print("=" * 56)
     print(f"  Laptop   : {socket.gethostname()}")
     print(f"  LAN IP   : {lan_ip}")
     print(f"  Bind     : {host}:{port}")
-    print(f"  Open URL : {url}")
+    print(f"  HTTP URL : {http_url}")
+    if https_url:
+        print(f"  HTTPS URL: {https_url} (Cert {tls_fingerprint})")
     print(f"  PIN      : {formatted_pin}")
     if has_static_build:
         print(f"  Web UI   : Serving static export from {web_out_dir}")
@@ -542,7 +651,7 @@ def print_startup_banner(host: str, port: int, pin: str) -> None:
         print(f"  Dev URL  : http://{lan_ip}:3000")
     print("=" * 56)
     print("  Scan this QR code with your phone on the same Wi-Fi:\n")
-    print(render_qr_text(url))
+    print(render_qr_text(qr_url))
     print("\n" + "=" * 56)
 
 
@@ -565,12 +674,75 @@ def _can_launch_gui() -> bool:
         return False
 
 
+def _create_uvicorn_servers(
+    app: FastAPI,
+    host: str,
+    port: int,
+    *,
+    tls_port: int | None,
+    tls_cert: LocalTlsCert | None,
+    log_level: str = "warning",
+    disable_log_config: bool = True,
+) -> list[uvicorn.Server]:
+    base_kwargs: dict[str, Any] = {"log_level": log_level}
+    if disable_log_config:
+        base_kwargs["log_config"] = None
+
+    servers = [
+        uvicorn.Server(
+            uvicorn.Config(app, host=host, port=port, **base_kwargs)
+        )
+    ]
+    if tls_cert is not None and tls_port is not None and tls_port != port:
+        servers.append(
+            uvicorn.Server(
+                uvicorn.Config(
+                    app,
+                    host=host,
+                    port=tls_port,
+                    ssl_certfile=str(tls_cert.cert_path),
+                    ssl_keyfile=str(tls_cert.key_path),
+                    **base_kwargs,
+                )
+            )
+        )
+    return servers
+
+
+async def _serve_all(servers: list[uvicorn.Server]) -> None:
+    if len(servers) == 1:
+        await servers[0].serve()
+        return
+
+    http_server, https_server = servers[0], servers[1]
+
+    async def _run_https_safely() -> None:
+        try:
+            await https_server.serve()
+        except Exception:
+            # Keep HTTP running even if the TLS port is busy
+            pass
+
+    https_task = asyncio.create_task(_run_https_safely())
+    try:
+        await http_server.serve()
+    finally:
+        https_server.should_exit = True
+        try:
+            await asyncio.wait_for(https_task, timeout=2.0)
+        except Exception:
+            https_task.cancel()
+
+
 def run_with_gui(
     agent: AgentController,
     app: FastAPI,
     host: str,
     port: int,
     *,
+    tls_port: int | None = None,
+    enable_https: bool = True,
+    prefer_https: bool = False,
     start_minimized: bool = False,
 ) -> None:
     from tray import TrayController
@@ -578,24 +750,34 @@ def run_with_gui(
 
     _ensure_stdio_for_windowed_exe()
     lan_ip = get_lan_ip()
-    url = f"http://{lan_ip}:{port}"
-
-    loop_holder: dict[str, asyncio.AbstractEventLoop] = {}
-    config = uvicorn.Config(
-        app,
-        host=host,
-        port=port,
-        log_level="warning",
-        log_config=None,
+    http_url = f"http://{lan_ip}:{port}"
+    resolved_tls_port = tls_port if tls_port is not None else port + 1
+    tls_cert = _prepare_tls(lan_ip, enable_https)
+    https_url = (
+        f"https://{lan_ip}:{resolved_tls_port}" if tls_cert is not None else None
     )
-    server = uvicorn.Server(config)
+    agent.set_tls_port(resolved_tls_port if tls_cert is not None else None)
+
+    active_url_holder = {
+        "url": https_url if (prefer_https and https_url) else http_url
+    }
+    loop_holder: dict[str, asyncio.AbstractEventLoop] = {}
+    servers = _create_uvicorn_servers(
+        app,
+        host,
+        port,
+        tls_port=resolved_tls_port if tls_cert is not None else None,
+        tls_cert=tls_cert,
+        log_level="warning",
+        disable_log_config=True,
+    )
 
     def _serve() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop_holder["loop"] = loop
         try:
-            loop.run_until_complete(server.serve())
+            loop.run_until_complete(_serve_all(servers))
         finally:
             loop.close()
 
@@ -660,6 +842,14 @@ def run_with_gui(
         if win is not None and copied:
             win.push_event(UIEvent(kind="notice", message=f"Copied {label} to clipboard."))
 
+    def _open_downloads() -> None:
+        agent.files.open_download_dir()
+
+    def _on_url_mode_change(use_https: bool) -> None:
+        active_url_holder["url"] = (
+            https_url if (use_https and https_url) else http_url
+        )
+
     def _stop() -> None:
         tray_inst = tray_holder.get("tray")
         if tray_inst is not None:
@@ -675,7 +865,8 @@ def run_with_gui(
             except Exception:
                 pass
         agent.release_all_inputs()
-        server.should_exit = True
+        for srv in servers:
+            srv.should_exit = True
         server_thread.join(timeout=2.0)
 
     def _show_window() -> None:
@@ -692,9 +883,10 @@ def run_with_gui(
 
     tray = TrayController(
         on_show=_show_window,
-        on_copy_url=lambda: _copy_to_clipboard(url, "URL"),
+        on_copy_url=lambda: _copy_to_clipboard(active_url_holder["url"], "URL"),
         on_copy_pin=lambda: _copy_to_clipboard(agent.auth.pin, "PIN"),
         on_disconnect=_disconnect,
+        on_open_downloads=_open_downloads,
         on_toggle_autostart=_toggle_autostart_from_tray,
         is_autostart_enabled=is_autostart_enabled,
         is_autostart_supported=is_autostart_supported,
@@ -704,13 +896,18 @@ def run_with_gui(
     tray_holder["tray"] = tray
 
     window = AgentWindow(
-        url=url,
+        url=http_url,
+        https_url=https_url,
+        tls_fingerprint=tls_cert.fingerprint if tls_cert is not None else "",
+        initial_prefer_https=prefer_https,
         initial_pin=agent.auth.pin,
         initial_devices=[d.name for d in agent.auth.paired_devices],
         autostart_supported=is_autostart_supported(),
         initial_autostart=is_autostart_enabled(),
         minimize_to_tray=tray_started,
         start_minimized=start_minimized and tray_started,
+        on_url_mode_change=_on_url_mode_change,
+        on_open_downloads=_open_downloads,
         on_disconnect=_disconnect,
         on_new_pin=_new_pin,
         on_forget_all=_forget_all,
@@ -734,7 +931,8 @@ def run_with_gui(
     finally:
         tray.stop()
         agent.release_all_inputs()
-        server.should_exit = True
+        for srv in servers:
+            srv.should_exit = True
 
 
 def parse_args() -> argparse.Namespace:
@@ -748,7 +946,23 @@ def parse_args() -> argparse.Namespace:
         "--port",
         type=int,
         default=int(os.environ.get("PORT", str(DEFAULT_PORT))),
-        help=f"Port to listen on (default: {DEFAULT_PORT})",
+        help=f"HTTP port to listen on (default: {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "--tls-port",
+        type=int,
+        default=None,
+        help="HTTPS/WSS port to listen on (default: HTTP port + 1)",
+    )
+    parser.add_argument(
+        "--https",
+        action="store_true",
+        help="Show the encrypted HTTPS QR code by default on startup",
+    )
+    parser.add_argument(
+        "--no-https",
+        action="store_true",
+        help="Disable the local HTTPS/WSS listener",
     )
     parser.add_argument(
         "--headless",
@@ -771,6 +985,8 @@ app = create_app(controller)
 if __name__ == "__main__":
     _ensure_stdio_for_windowed_exe()
     args = parse_args()
+    enable_https = not args.no_https
+    tls_port = args.tls_port if args.tls_port is not None else args.port + 1
     use_gui = (not args.headless) and _can_launch_gui()
     if use_gui:
         run_with_gui(
@@ -778,18 +994,34 @@ if __name__ == "__main__":
             app,
             args.host,
             args.port,
+            tls_port=tls_port,
+            enable_https=enable_https,
+            prefer_https=args.https,
             start_minimized=args.minimized,
         )
     else:
-        print_startup_banner(args.host, args.port, controller.auth.pin)
-        uvicorn_kwargs: dict[str, Any] = {
-            "host": args.host,
-            "port": args.port,
-            "log_level": "info",
-        }
-        if getattr(sys, "frozen", False):
-            uvicorn_kwargs["log_config"] = None
+        lan_ip = get_lan_ip()
+        tls_cert = _prepare_tls(lan_ip, enable_https)
+        https_url = f"https://{lan_ip}:{tls_port}" if tls_cert is not None else None
+        controller.set_tls_port(tls_port if tls_cert is not None else None)
+        print_startup_banner(
+            args.host,
+            args.port,
+            controller.auth.pin,
+            https_url=https_url,
+            prefer_https=args.https,
+            tls_fingerprint=tls_cert.fingerprint if tls_cert is not None else "",
+        )
+        servers = _create_uvicorn_servers(
+            app,
+            args.host,
+            args.port,
+            tls_port=tls_port if tls_cert is not None else None,
+            tls_cert=tls_cert,
+            log_level="info",
+            disable_log_config=getattr(sys, "frozen", False),
+        )
         try:
-            uvicorn.run(app, **uvicorn_kwargs)
+            asyncio.run(_serve_all(servers))
         finally:
             controller.release_all_inputs()

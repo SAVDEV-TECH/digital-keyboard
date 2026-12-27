@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { KeysTab } from "@/components/KeysTab";
 import { MoreTab } from "@/components/MoreTab";
 import { PinGate } from "@/components/PinGate";
@@ -8,6 +8,7 @@ import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
 import { TypeTab } from "@/components/TypeTab";
 import type { ModifierKeyName } from "@/lib/protocol";
+import { useAppSettings } from "@/lib/settings";
 import { useAgentSocket } from "@/lib/socket";
 import { useWakeLock } from "@/lib/useWakeLock";
 
@@ -32,6 +33,11 @@ export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("type");
   const [heldModifiers, setHeldModifiers] =
     useState<Record<ModifierKeyName, boolean>>(INITIAL_MODIFIERS);
+  const { settings, updateSettings } = useAppSettings();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
 
   const handleConnectionLost = useCallback(() => {
     setHeldModifiers(INITIAL_MODIFIERS);
@@ -97,7 +103,10 @@ export default function HomePage() {
     : "bg-amber-400 animate-pulse";
 
   return (
-    <div className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <div
+      data-theme={settings.theme}
+      className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100"
+    >
       {/* Top status bar */}
       <header className="flex shrink-0 items-center justify-between border-b border-zinc-800/80 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -110,6 +119,14 @@ export default function HomePage() {
               <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
                 {socket.hostname || "Laptop"}
               </h1>
+              {socket.isEncrypted && (
+                <span
+                  title="Encrypted HTTPS / WSS connection"
+                  className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                >
+                  🔒 TLS
+                </span>
+              )}
               {socket.remembered && (
                 <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                   Saved
@@ -149,13 +166,28 @@ export default function HomePage() {
           />
         )}
         {activeTab === "shortcuts" && <ShortcutsTab send={socket.send} />}
-        {activeTab === "trackpad" && <TrackpadTab send={socket.send} />}
+        {activeTab === "trackpad" && (
+          <TrackpadTab
+            send={socket.send}
+            naturalScroll={settings.naturalScroll}
+            tapToClick={settings.tapToClick}
+          />
+        )}
         {activeTab === "more" && (
           <MoreTab
             send={socket.send}
+            sessionToken={socket.sessionToken}
+            hostname={socket.hostname}
+            deviceName={socket.deviceName}
+            isEncrypted={socket.isEncrypted}
+            remembered={socket.remembered}
             laptopClipboard={socket.laptopClipboard}
             clipboardUpdatedAt={socket.clipboardUpdatedAt}
             clipboardFeedback={socket.clipboardFeedback}
+            systemFeedback={socket.systemFeedback}
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            onForgetSavedSession={socket.forgetSavedSession}
           />
         )}
       </main>

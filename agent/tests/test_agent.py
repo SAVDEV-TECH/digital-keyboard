@@ -19,9 +19,12 @@ from autostart import (  # noqa: E402
     is_autostart_enabled,
     set_autostart_enabled,
 )
+from files import FileReceiver, sanitize_filename  # noqa: E402
 from keys import KeyController, MAX_CLIPBOARD_LENGTH, MAX_TEXT_LENGTH  # noqa: E402
 from main import AgentController, create_app  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from system_ctrl import SystemController  # noqa: E402
+from tls import ensure_local_tls_cert  # noqa: E402
 from tray import create_tray_icon_image  # noqa: E402
 
 
@@ -86,7 +89,12 @@ FAKE_BUTTON_MAP = {
 }
 
 
-def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
+def make_test_stack(
+    pin: str = "483920",
+    storage_path: Path | None = None,
+    download_dir: Path | None = None,
+    max_upload_bytes: int = 1024 * 1024,
+):
     now = [100.0]
     auth = AuthManager(pin=pin, clock=lambda: now[0], storage_path=storage_path)
     kb_backend = FakeKeyboardBackend()
@@ -94,6 +102,8 @@ def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
     clipboard_values: list[str] = []
     clipboard_state = {"value": ""}
     locked_calls: list[bool] = []
+    system_events: list[tuple[str, Any]] = []
+    brightness_state = {"level": 60}
 
     def fake_clipboard_set(text: str) -> bool:
         clipboard_values.append(text)
@@ -105,6 +115,23 @@ def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
 
     def fake_lock() -> bool:
         locked_calls.append(True)
+        system_events.append(("lock", True))
+        return True
+
+    def fake_sleep() -> bool:
+        system_events.append(("sleep", True))
+        return True
+
+    def fake_shutdown(args: list[str]) -> bool:
+        system_events.append(("shutdown", args))
+        return True
+
+    def fake_brightness_get() -> int:
+        return brightness_state["level"]
+
+    def fake_brightness_set(level: int) -> bool:
+        brightness_state["level"] = level
+        system_events.append(("brightness_set", level))
         return True
 
     keys = KeyController(
@@ -115,7 +142,21 @@ def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
         workstation_locker=fake_lock,
     )
     mouse = MouseController(backend=mouse_backend, button_map=FAKE_BUTTON_MAP)
-    controller = AgentController(auth=auth, keys=keys, mouse=mouse)
+    system = SystemController(
+        locker=fake_lock,
+        sleeper=fake_sleep,
+        shutdown_runner=fake_shutdown,
+        brightness_getter=fake_brightness_get,
+        brightness_setter=fake_brightness_set,
+    )
+    files = FileReceiver(download_dir=download_dir, max_bytes=max_upload_bytes)
+    controller = AgentController(
+        auth=auth,
+        keys=keys,
+        mouse=mouse,
+        system=system,
+        files=files,
+    )
     app = create_app(controller)
     return {
         "now": now,
@@ -125,6 +166,8 @@ def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
         "clipboard": clipboard_values,
         "clipboard_state": clipboard_state,
         "locked_calls": locked_calls,
+        "system_events": system_events,
+        "brightness_state": brightness_state,
         "controller": controller,
         "app": app,
     }
@@ -315,6 +358,126 @@ def test_remembered_phones_persist_across_restart_and_forget_all(tmp_path: Path)
     assert not env3["auth"].verify_token(token_a).ok
 
 
+def test_file_transfer_auth_sanitization_dedup_and_size_limit(tmp_path: Path):
+    downloads = tmp_path / "downloads"
+    env = make_test_stack(pin="777888", download_dir=downloads, max_upload_bytes=128)
+    client = TestClient(env["app"])
+
+    # Filename sanitizer strips traversal and reserved names
+    assert sanitize_filename("../../etc/passwd") == "passwd"
+    assert sanitize_filename('C:\\Windows\\CON.txt') == "_CON.txt"
+    assert sanitize_filename("photo:1?.jpg") == "photo_1_.jpg"
+
+    # Unauthenticated upload & list MUST be rejected with 401
+    unauth = client.post("/api/upload", content=b"nope", headers={"X-File-Name": "a.txt"})
+    assert unauth.status_code == 401
+    assert client.get("/api/uploads").status_code == 401
+
+    # Authenticate to obtain token
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "777888"})
+        token = ws.receive_json()["token"]
+
+    headers = {"Authorization": f"Bearer {token}", "X-File-Name": "../vacation.jpg"}
+    resp1 = client.post("/api/upload", content=b"fake-jpg-bytes", headers=headers)
+    assert resp1.status_code == 200
+    assert resp1.json()["file"]["name"] == "vacation.jpg"
+    assert (downloads / "vacation.jpg").read_bytes() == b"fake-jpg-bytes"
+
+    # Uploading same name again creates a unique file instead of overwriting
+    resp2 = client.post("/api/upload", content=b"second-photo", headers=headers)
+    assert resp2.status_code == 200
+    assert resp2.json()["file"]["name"] == "vacation (1).jpg"
+    assert (downloads / "vacation (1).jpg").read_bytes() == b"second-photo"
+
+    # Oversized upload rejected with 413 and leaves no partial file
+    big = client.post(
+        "/api/upload",
+        content=b"x" * 200,
+        headers={"Authorization": f"Bearer {token}", "X-File-Name": "too-big.bin"},
+    )
+    assert big.status_code == 413
+    assert not (downloads / "too-big.bin").exists()
+
+    # Recent uploads endpoint returns history
+    listing = client.get("/api/uploads", headers={"Authorization": f"Bearer {token}"})
+    assert listing.status_code == 200
+    names = [item["name"] for item in listing.json()["files"]]
+    assert names == ["vacation (1).jpg", "vacation.jpg"]
+
+
+def test_system_controls_brightness_and_confirmed_power_actions():
+    env = make_test_stack(pin="314159")
+    client = TestClient(env["app"])
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "314159"})
+        assert ws.receive_json()["ok"] is True
+
+        # Brightness up / down / set
+        ws.send_json({"type": "system", "action": "brightness_up"})
+        r1 = ws.receive_json()
+        assert r1["ok"] is True and r1["brightness"] == 70
+
+        ws.send_json({"type": "system", "action": "brightness_down"})
+        r2 = ws.receive_json()
+        assert r2["ok"] is True and r2["brightness"] == 60
+
+        ws.send_json({"type": "system", "action": "brightness_set", "value": 95})
+        r3 = ws.receive_json()
+        assert r3["ok"] is True and r3["brightness"] == 95
+
+        # Sleep/shutdown/restart REQUIRE confirm=True
+        ws.send_json({"type": "system", "action": "shutdown"})
+        denied = ws.receive_json()
+        assert denied["ok"] is False
+
+        ws.send_json({"type": "system", "action": "shutdown", "confirm": True})
+        ok_shut = ws.receive_json()
+        assert ok_shut["ok"] is True
+        assert ("shutdown", ["/s", "/t", "5"]) in env["system_events"]
+
+        ws.send_json({"type": "system", "action": "cancel_shutdown"})
+        ok_cancel = ws.receive_json()
+        assert ok_cancel["ok"] is True
+        assert ("shutdown", ["/a"]) in env["system_events"]
+
+        # Holding Ctrl before sleep releases held keys automatically
+        ws.send_json({"type": "key", "key": "ctrl", "action": "down"})
+        ws.send_json({"type": "system", "action": "sleep", "confirm": True})
+        ok_sleep = ws.receive_json()
+        assert ok_sleep["ok"] is True
+        assert env["controller"].keys.held_keys == []
+        assert ("sleep", True) in env["system_events"]
+
+
+def test_local_tls_certificate_generation_caching_and_ip_rotation(tmp_path: Path):
+    from cryptography import x509
+
+    cert_dir = tmp_path / "certs"
+    first = ensure_local_tls_cert("192.168.1.42", cert_dir=cert_dir, hostname="test-laptop")
+    assert first.cert_path.is_file()
+    assert first.key_path.is_file()
+    assert len(first.fingerprint.split(":")) == 8
+
+    parsed = x509.load_pem_x509_certificate(first.cert_path.read_bytes())
+    san = parsed.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    ip_strings = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+    assert "192.168.1.42" in ip_strings
+    assert "127.0.0.1" in ip_strings
+
+    # Same IP reuses the cached certificate
+    second = ensure_local_tls_cert("192.168.1.42", cert_dir=cert_dir, hostname="test-laptop")
+    assert second.fingerprint == first.fingerprint
+
+    # Changing LAN IP regenerates the certificate with the new SAN
+    third = ensure_local_tls_cert("10.0.0.55", cert_dir=cert_dir, hostname="test-laptop")
+    assert third.fingerprint != first.fingerprint
+    parsed_new = x509.load_pem_x509_certificate(third.cert_path.read_bytes())
+    san_new = parsed_new.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert "10.0.0.55" in {str(ip) for ip in san_new.get_values_for_type(x509.IPAddress)}
+
+
 def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     env = make_test_stack(pin="483920")
     client = TestClient(env["app"])
@@ -323,7 +486,7 @@ def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
-    assert health.json()["version"] == "2.0.0"
+    assert health.json()["version"] == "3.0.0"
 
     with client.websocket_connect("/ws") as ws:
         # Unauthenticated commands must be rejected
