@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AudioStatus,
+  CastStatus,
   ClientMessage,
   LaptopStatus,
   ServerMessage,
@@ -73,6 +74,9 @@ export interface AgentSocketState {
   laptopStatus: LaptopStatus | null;
   audioStatus: AudioStatus | null;
   timerStatus: TimerStatus | null;
+  castStatus: CastStatus | null;
+  activeCastFile: File | null;
+  registerCastFile: (sessionId: string | null, file: File | null) => void;
   submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
@@ -199,6 +203,21 @@ export function useAgentSocket(options?: {
   const [laptopStatus, setLaptopStatus] = useState<LaptopStatus | null>(null);
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
   const [timerStatus, setTimerStatus] = useState<TimerStatus | null>(null);
+  const [castStatus, setCastStatus] = useState<CastStatus | null>(null);
+  const [activeCastFile, setActiveCastFile] = useState<File | null>(null);
+
+  const sessionTokenRef = useRef<string | null>(null);
+  const castFileRef = useRef<{ sessionId: string; file: File } | null>(null);
+
+  const registerCastFile = useCallback((sessionId: string | null, file: File | null) => {
+    if (sessionId && file) {
+      castFileRef.current = { sessionId, file };
+      setActiveCastFile(file);
+    } else {
+      castFileRef.current = null;
+      setActiveCastFile(null);
+    }
+  }, []);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -470,12 +489,57 @@ export function useAgentSocket(options?: {
         return;
       }
 
+      if (msg.type === "cast_status") {
+        setCastStatus({
+          active: msg.active,
+          session_id: msg.session_id,
+          filename: msg.filename,
+          size: msg.size,
+          mime_type: msg.mime_type,
+          playing: msg.playing,
+          current_time: msg.current_time,
+          duration: msg.duration,
+          volume: msg.volume,
+          muted: msg.muted,
+          player_connected: msg.player_connected,
+        });
+        if (!msg.active) {
+          castFileRef.current = null;
+          setActiveCastFile(null);
+        }
+        return;
+      }
+
+      if (msg.type === "cast_chunk_request") {
+        const current = castFileRef.current;
+        const tok = sessionTokenRef.current;
+        if (!current || current.sessionId !== msg.session_id || !tok) {
+          return;
+        }
+        const blob = current.file.slice(msg.start, msg.end + 1);
+        const url = `${getAgentHttpBaseUrl()}/api/cast/${encodeURIComponent(
+          msg.session_id,
+        )}/chunk/${encodeURIComponent(msg.req_id)}`;
+        void fetch(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tok}`,
+            "Content-Type": "application/octet-stream",
+          },
+          body: blob,
+        }).catch(() => {
+          // Ignore aborted chunk uploads if user skipped or stopped casting
+        });
+        return;
+      }
+
       if (msg.type === "auth_result") {
         setIsAuthenticating(false);
         if (msg.ok) {
           const isRemembered = Boolean(msg.remembered);
           authenticatedRef.current = true;
           rememberedRef.current = isRemembered;
+          sessionTokenRef.current = msg.token;
           saveStoredToken(msg.token, isRemembered);
           if (msg.device_name) {
             saveStoredDeviceName(msg.device_name);
@@ -495,11 +559,13 @@ export function useAgentSocket(options?: {
           try {
             ws.send(JSON.stringify({ type: "status_get" }));
             ws.send(JSON.stringify({ type: "timer_get" }));
+            ws.send(JSON.stringify({ type: "cast_status_get" }));
           } catch {
             // Ignore initial query failure
           }
         } else {
           authenticatedRef.current = false;
+          sessionTokenRef.current = null;
           setSessionToken(null);
           setLatencyMs(null);
           setHasPairedOnce(false);
@@ -736,6 +802,9 @@ export function useAgentSocket(options?: {
     laptopStatus,
     audioStatus,
     timerStatus,
+    castStatus,
+    activeCastFile,
+    registerCastFile,
     submitPin,
     send,
     disconnect,

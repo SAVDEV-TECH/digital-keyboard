@@ -323,6 +323,23 @@ export function SettingsPanel({
 
         <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
           <div>
+            <p className="text-sm font-medium text-zinc-100">Auto-fullscreen while typing</p>
+            <p className="text-[11px] text-zinc-400">
+              Automatically expand the keyboard to full screen on tap or landscape rotation
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.autoFullscreenTyping}
+            onChange={(e) =>
+              onUpdateSettings({ autoFullscreenTyping: e.target.checked })
+            }
+            className="h-5 w-5 accent-emerald-500"
+          />
+        </label>
+
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+          <div>
             <p className="text-sm font-medium text-zinc-100">Tap-to-click on trackpad</p>
             <p className="text-[11px] text-zinc-400">
               Turn off to only click with Left/Right buttons

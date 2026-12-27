@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CastPanel } from "@/components/CastPanel";
 import { ClipboardPanel } from "@/components/ClipboardPanel";
 import { FilesPanel } from "@/components/FilesPanel";
 import { LaunchPanel } from "@/components/LaunchPanel";
@@ -13,6 +14,7 @@ import { SettingsPanel } from "@/components/SettingsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
 import type {
   AudioStatus,
+  CastStatus,
   ClientMessage,
   LaptopStatus,
   TimerStatus,
@@ -25,6 +27,7 @@ import type {
 } from "@/lib/socket";
 
 export type MoreSection =
+  | "cast"
   | "media"
   | "screen"
   | "files"
@@ -52,12 +55,16 @@ interface MoreTabProps {
   laptopStatus: LaptopStatus | null;
   audioStatus: AudioStatus | null;
   timerStatus: TimerStatus | null;
+  castStatus: CastStatus | null;
+  activeCastFile: File | null;
+  onRegisterCastFile: (sessionId: string | null, file: File | null) => void;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onForgetSavedSession: () => void;
 }
 
 const SECTIONS: { id: MoreSection; label: string }[] = [
+  { id: "cast", label: "🎬 Cast" },
   { id: "media", label: "Media" },
   { id: "screen", label: "Screen" },
   { id: "files", label: "Files" },
@@ -86,19 +93,22 @@ export function MoreTab({
   laptopStatus,
   audioStatus,
   timerStatus,
+  castStatus,
+  activeCastFile,
+  onRegisterCastFile,
   settings,
   onUpdateSettings,
   onForgetSavedSession,
 }: MoreTabProps) {
-  const [section, setSection] = useState<MoreSection>("media");
+  const [section, setSection] = useState<MoreSection>("cast");
 
   return (
     <section aria-label="More tools tab" className="flex flex-col gap-3 pb-2">
-      {/* 2x5 sub-navigation pill grid */}
+      {/* Sub-navigation pill grid */}
       <div
         role="tablist"
         aria-label="More tool sections"
-        className="grid grid-cols-5 gap-1 rounded-2xl border border-zinc-800 bg-zinc-900 p-1"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-zinc-800 bg-zinc-900 p-1"
       >
         {SECTIONS.map((item) => {
           const active = section === item.id;
@@ -109,7 +119,7 @@ export function MoreTab({
               role="tab"
               aria-selected={active}
               onClick={() => setSection(item.id)}
-              className={`min-h-10 rounded-xl px-1 text-[11px] font-semibold transition-colors ${
+              className={`min-h-9 rounded-xl px-1 text-[11px] font-semibold transition-colors ${
                 active
                   ? "bg-zinc-800 text-white shadow-sm"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -121,6 +131,15 @@ export function MoreTab({
         })}
       </div>
 
+      {section === "cast" && (
+        <CastPanel
+          send={send}
+          sessionToken={sessionToken}
+          castStatus={castStatus}
+          activeCastFile={activeCastFile}
+          onRegisterCastFile={onRegisterCastFile}
+        />
+      )}
       {section === "media" && (
         <MediaPanel send={send} audioStatus={audioStatus} />
       )}

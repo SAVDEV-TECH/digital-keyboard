@@ -138,6 +138,30 @@ export interface TimerStatus {
   synced_at?: number;
 }
 
+export type CastControlAction =
+  | "play"
+  | "pause"
+  | "toggle"
+  | "seek"
+  | "seek_by"
+  | "volume"
+  | "mute"
+  | "fullscreen";
+
+export interface CastStatus {
+  active: boolean;
+  session_id?: string;
+  filename?: string;
+  size?: number;
+  mime_type?: string;
+  playing?: boolean;
+  current_time?: number;
+  duration?: number;
+  volume?: number;
+  muted?: boolean;
+  player_connected?: boolean;
+}
+
 export type ClientMessage =
   | {
       type: "auth";
@@ -175,6 +199,14 @@ export type ClientMessage =
   | { type: "timer_get" }
   | { type: "find_laptop" }
   | { type: "notify_laptop"; message: string; title?: string }
+  | { type: "cast_status_get" }
+  | { type: "cast_stop" }
+  | {
+      type: "cast_control";
+      action: CastControlAction;
+      value?: number;
+      muted?: boolean;
+    }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -209,6 +241,14 @@ export type ServerMessage =
   | ({ type: "laptop_status" } & LaptopStatus)
   | ({ type: "audio_status" } & AudioStatus)
   | ({ type: "timer_status" } & TimerStatus)
+  | ({ type: "cast_status" } & CastStatus)
+  | {
+      type: "cast_chunk_request";
+      session_id: string;
+      req_id: string;
+      start: number;
+      end: number;
+    }
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";

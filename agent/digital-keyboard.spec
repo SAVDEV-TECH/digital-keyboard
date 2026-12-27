@@ -14,6 +14,7 @@ hiddenimports = [
     "audio",
     "auth",
     "autostart",
+    "cast",
     "files",
     "keys",
     "launcher",

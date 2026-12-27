@@ -30,6 +30,7 @@ from autostart import (  # noqa: E402
     is_autostart_supported,
     set_autostart_enabled,
 )
+from cast import CastManager, parse_byte_range, render_cast_player_html  # noqa: E402
 from files import FileReceiver, format_byte_size  # noqa: E402
 from keys import KeyController  # noqa: E402
 from launcher import AppLauncher  # noqa: E402
@@ -44,7 +45,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "6.0.0"
+AGENT_VERSION = "6.1.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -145,6 +146,7 @@ class AgentController:
         updates: UpdateChecker | None = None,
         scheduler: PowerScheduler | None = None,
         notifier: Notifier | None = None,
+        cast: CastManager | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
         self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
@@ -158,6 +160,7 @@ class AgentController:
         self.audio = audio or AudioController()
         self.updates = updates or UpdateChecker(current_version=AGENT_VERSION)
         self.notifier = notifier or Notifier()
+        self.cast = cast or CastManager()
         self.scheduler = scheduler or PowerScheduler(
             executor=self._execute_scheduled_power_action,
             on_fired=lambda action: self.emit_ui(
@@ -171,6 +174,16 @@ class AgentController:
         self._active_device_id: str | None = None
         self._tls_port: int | None = None
         self._lock = asyncio.Lock()
+
+    async def send_to_phone(self, payload: dict[str, Any]) -> bool:
+        ws = self._active_ws
+        if ws is None:
+            return False
+        try:
+            await ws.send_json(payload)
+            return True
+        except Exception:
+            return False
 
     def set_tls_port(self, port: int | None) -> None:
         self._tls_port = port
@@ -293,6 +306,7 @@ class AgentController:
 
         if was_active:
             self.release_all_inputs()
+            await self.cast.stop_session()
             self.emit_ui(UIEvent(kind="disconnected"))
 
     async def force_disconnect(
@@ -313,6 +327,7 @@ class AgentController:
         if revoke_token:
             self.auth.revoke_session()
         self.release_all_inputs()
+        await self.cast.stop_session()
 
         if ws_to_close is not None:
             try:
@@ -840,6 +855,208 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
             )
         return JSONResponse(status_code=200, content={"ok": True, "removed": device_id})
 
+    def _is_loopback(client: Any) -> bool:
+        host = getattr(client, "host", "") if client else ""
+        return host in ("127.0.0.1", "::1", "localhost", "testclient")
+
+    @app.post("/api/cast/start")
+    async def cast_start(request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Invalid JSON"})
+        if not isinstance(body, dict):
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Invalid payload"})
+
+        filename = str(body.get("filename") or "Phone Video")
+        size = body.get("size")
+        mime_type = body.get("mime_type")
+        open_player = bool(body.get("open_player", True))
+        try:
+            session, player_url, opened = agent.cast.start_session(
+                filename=filename,
+                size=size,
+                mime_type=mime_type if isinstance(mime_type, str) else None,
+                open_player=open_player,
+            )
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "message": str(exc)})
+
+        agent.emit_ui(
+            UIEvent(kind="notice", message=f"Casting \"{session.filename}\" to laptop screen (0 MB disk).")
+        )
+        status = session.to_status_dict()
+        await agent.send_to_phone(status)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "session_id": session.session_id,
+                "player_url": player_url,
+                "opened": opened,
+                "status": status,
+            },
+        )
+
+    @app.post("/api/cast/stop")
+    async def cast_stop_http(request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        await agent.cast.stop_session()
+        status = agent.cast.status_payload()
+        await agent.send_to_phone(status)
+        agent.emit_ui(UIEvent(kind="notice", message="Movie cast stopped."))
+        return JSONResponse(status_code=200, content={"ok": True, "status": status})
+
+    @app.post("/api/cast/{session_id}/chunk/{req_id}")
+    async def cast_upload_chunk(session_id: str, req_id: str, request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        data = await request.body()
+        resolved = agent.cast.resolve_chunk(session_id, req_id, data)
+        if not resolved:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "message": "Chunk request expired or unknown"},
+            )
+        return JSONResponse(status_code=200, content={"ok": True, "bytes": len(data)})
+
+    @app.get("/cast", response_class=HTMLResponse)
+    async def cast_player_page(request: Request, session: str | None = None) -> HTMLResponse:
+        if not _is_loopback(request.client) and not _require_auth(request):
+            return HTMLResponse(
+                status_code=403,
+                content="<h1>403 Forbidden</h1><p>Cinema Player is local to the laptop.</p>",
+            )
+        active = (
+            agent.cast.get_session(session)
+            if isinstance(session, str) and session
+            else agent.cast.active_session
+        )
+        return HTMLResponse(
+            status_code=200,
+            content=render_cast_player_html(active),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.head("/api/cast/{session_id}/stream")
+    async def cast_stream_head(session_id: str, request: Request) -> Response:
+        if not _is_loopback(request.client) and not _require_auth(request):
+            return Response(status_code=403)
+        session = agent.cast.get_session(session_id)
+        if session is None:
+            return Response(status_code=404)
+        return Response(
+            status_code=200,
+            media_type=session.mime_type,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(session.size),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.get("/api/cast/{session_id}/stream")
+    async def cast_stream_range(session_id: str, request: Request) -> Response:
+        if not _is_loopback(request.client) and not _require_auth(request):
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "message": "Stream is restricted to laptop playback"},
+            )
+        session = agent.cast.get_session(session_id)
+        if session is None:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "message": "Cast session not found"},
+            )
+        byte_range = parse_byte_range(request.headers.get("range"), session.size)
+        if byte_range is None:
+            return Response(
+                status_code=416,
+                headers={"Content-Range": f"bytes */{session.size}"},
+            )
+        start, end = byte_range
+        registered = agent.cast.register_chunk_request(session_id)
+        if registered is None:
+            return Response(status_code=404)
+        req_id, fut = registered
+
+        sent = await agent.send_to_phone(
+            {
+                "type": "cast_chunk_request",
+                "session_id": session_id,
+                "req_id": req_id,
+                "start": start,
+                "end": end,
+            }
+        )
+        if not sent:
+            agent.cast.finish_chunk_request(session_id, req_id)
+            return Response(status_code=503, content=b"Phone disconnected")
+
+        try:
+            chunk = await asyncio.wait_for(fut, timeout=agent.cast.chunk_timeout)
+        except Exception:
+            agent.cast.finish_chunk_request(session_id, req_id)
+            return Response(status_code=504, content=b"Timed out waiting for phone video chunk")
+
+        if not chunk:
+            return Response(status_code=204)
+
+        actual_end = min(session.size - 1, start + len(chunk) - 1)
+        return Response(
+            content=chunk,
+            status_code=206,
+            media_type=session.mime_type,
+            headers={
+                "Content-Range": f"bytes {start}-{actual_end}/{session.size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(len(chunk)),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.websocket("/ws/cast-player/{session_id}")
+    async def cast_player_ws(ws: WebSocket, session_id: str) -> None:
+        if not _is_loopback(ws.client):
+            await ws.close(code=4403)
+            return
+        await ws.accept()
+        attached = await agent.cast.attach_player_ws(session_id, ws)
+        if not attached:
+            await ws.send_json({"type": "cast_stop"})
+            await ws.close(code=4404)
+            return
+
+        await agent.send_to_phone(agent.cast.status_payload())
+        try:
+            while True:
+                raw_text = await ws.receive_text()
+                try:
+                    msg = json.loads(raw_text)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(msg, dict) and msg.get("type") == "player_state":
+                    updated = agent.cast.update_playback_state(session_id, msg)
+                    if updated is not None:
+                        await agent.send_to_phone(updated.to_status_dict())
+        except WebSocketDisconnect:
+            pass
+        finally:
+            agent.cast.detach_player_ws(ws)
+            await agent.send_to_phone(agent.cast.status_payload())
+
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
         await ws.accept()
@@ -936,6 +1153,31 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                 # Authenticated: ignore if a newer controller already took over
                 if agent._active_ws is not ws:
                     break
+
+                if msg_type == "cast_status_get":
+                    await ws.send_json(agent.cast.status_payload())
+                    continue
+
+                if msg_type == "cast_stop":
+                    await agent.cast.stop_session()
+                    agent.emit_ui(UIEvent(kind="notice", message="Movie cast stopped."))
+                    await ws.send_json(agent.cast.status_payload())
+                    continue
+
+                if msg_type == "cast_control":
+                    action = payload.get("action")
+                    if not isinstance(action, str):
+                        await ws.send_json({"type": "error", "message": "cast_control.action must be a string"})
+                        continue
+                    cmd: dict[str, Any] = {"type": "cast_control", "action": action}
+                    if isinstance(payload.get("value"), (int, float)) and not isinstance(payload.get("value"), bool):
+                        cmd["value"] = float(payload["value"])
+                    if isinstance(payload.get("muted"), bool):
+                        cmd["muted"] = payload["muted"]
+                    ok = await agent.cast.send_player_command(cmd)
+                    if not ok:
+                        await ws.send_json(agent.cast.status_payload())
+                    continue
 
                 reply = agent.handle_authenticated_message(payload)
                 if reply is not None:
@@ -1093,6 +1335,16 @@ async def _serve_all(servers: list[uvicorn.Server]) -> None:
             https_task.cancel()
 
 
+def _is_port_in_use(port: int) -> bool:
+    """Return True if another local process is already listening on the port."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.25)
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+    except OSError:
+        return False
+
+
 def run_with_gui(
     agent: AgentController,
     app: FastAPI,
@@ -1108,6 +1360,7 @@ def run_with_gui(
     from ui import AgentWindow
 
     _ensure_stdio_for_windowed_exe()
+    port_busy = _is_port_in_use(port)
     lan_ip = get_lan_ip()
     http_url = f"http://{lan_ip}:{port}"
     resolved_tls_port = tls_port if tls_port is not None else port + 1
@@ -1116,6 +1369,7 @@ def run_with_gui(
         f"https://{lan_ip}:{resolved_tls_port}" if tls_cert is not None else None
     )
     agent.set_tls_port(resolved_tls_port if tls_cert is not None else None)
+    agent.cast.set_http_port(port)
 
     active_url_holder = {
         "url": https_url if (prefer_https and https_url) else http_url
@@ -1288,6 +1542,16 @@ def run_with_gui(
                 tray.set_status(connected=False)
 
     agent.set_ui_callback(_dispatch_ui_event)
+    if port_busy:
+        window.push_event(
+            UIEvent(
+                kind="notice",
+                message=(
+                    f"Port {port} is already in use by an older Digital Keyboard! "
+                    "Close older copies in Task Manager (or run: taskkill /F /IM DigitalKeyboard.exe)."
+                ),
+            )
+        )
     try:
         window.run()
     finally:
@@ -1367,6 +1631,7 @@ if __name__ == "__main__":
         tls_cert = _prepare_tls(lan_ip, enable_https)
         https_url = f"https://{lan_ip}:{tls_port}" if tls_cert is not None else None
         controller.set_tls_port(tls_port if tls_cert is not None else None)
+        controller.cast.set_http_port(args.port)
         print_startup_banner(
             args.host,
             args.port,

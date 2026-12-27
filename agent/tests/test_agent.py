@@ -922,3 +922,150 @@ def test_v6_power_scheduler_and_find_notify_laptop():
         n_res = ws.receive_json()
         assert n_res["type"] == "system_result" and n_res["action"] == "notify_laptop" and n_res["ok"] is True
         assert ("Reminder", "Dinner is ready!") in toast_calls
+
+
+def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
+    import asyncio
+    import socket
+    import threading
+    import time
+
+    import httpx
+    import uvicorn
+    import websockets
+    from cast import CastManager, parse_byte_range
+
+    # Range parser clamps large open-ended requests to max_chunk
+    assert parse_byte_range("bytes=0-", 5_000_000, max_chunk=1024) == (0, 1023)
+    assert parse_byte_range("bytes=500-799", 5_000_000, max_chunk=1024) == (500, 799)
+    assert parse_byte_range("bytes=-200", 1000, max_chunk=1024) == (800, 999)
+    assert parse_byte_range("bytes=9999-10000", 1000, max_chunk=1024) is None
+
+    opened_urls: list[str] = []
+    env = make_test_stack(pin="616161")
+    env["controller"].cast = CastManager(
+        browser_opener=lambda url: (opened_urls.append(url) or True),
+        chunk_timeout=5.0,
+    )
+
+    # Bind an ephemeral localhost port for a real single-loop uvicorn server
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    env["controller"].cast.set_http_port(port)
+    config = uvicorn.Config(env["app"], host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    srv_thread = threading.Thread(target=server.run, daemon=True)
+    srv_thread.start()
+
+    base_http = f"http://127.0.0.1:{port}"
+    base_ws = f"ws://127.0.0.1:{port}"
+
+    deadline = time.monotonic() + 5.0
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert server.started
+
+    fake_movie = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    async def _run_cast_flow() -> None:
+        async with httpx.AsyncClient(base_url=base_http, timeout=5.0) as http:
+            # Unauthenticated start rejected
+            unauth = await http.post("/api/cast/start", json={"filename": "a.mp4", "size": 100})
+            assert unauth.status_code == 401
+
+            async with websockets.connect(f"{base_ws}/ws") as phone_ws:
+                await phone_ws.send(json.dumps({"type": "auth", "pin": "616161"}))
+                auth_msg = json.loads(await phone_ws.recv())
+                assert auth_msg["ok"] is True
+                token = auth_msg["token"]
+                headers = {"Authorization": f"Bearer {token}"}
+
+                # Start zero-disk cast session
+                start_resp = await http.post(
+                    "/api/cast/start",
+                    headers=headers,
+                    json={
+                        "filename": "Inception.mp4",
+                        "size": len(fake_movie),
+                        "mime_type": "video/mp4",
+                        "open_player": True,
+                    },
+                )
+                assert start_resp.status_code == 200
+                sid = start_resp.json()["session_id"]
+                assert len(opened_urls) == 1 and f"/cast?session={sid}" in opened_urls[0]
+
+                status_push = json.loads(await phone_ws.recv())
+                assert status_push["type"] == "cast_status" and status_push["active"] is True
+
+                # Laptop Cinema Player HTML & HEAD metadata
+                player_page = await http.get(f"/cast?session={sid}")
+                assert player_page.status_code == 200
+                assert "Inception.mp4" in player_page.text
+                assert f"/api/cast/{sid}/stream" in player_page.text
+
+                head_resp = await http.head(f"/api/cast/{sid}/stream")
+                assert head_resp.status_code == 200
+                assert head_resp.headers["accept-ranges"] == "bytes"
+                assert head_resp.headers["content-length"] == str(len(fake_movie))
+
+                # Concurrent HTTP 206 byte-range stream + phone WS chunk fulfillment
+                stream_task = asyncio.create_task(
+                    http.get(f"/api/cast/{sid}/stream", headers={"Range": "bytes=10-19"})
+                )
+                chunk_req = json.loads(await phone_ws.recv())
+                assert chunk_req["type"] == "cast_chunk_request"
+                assert chunk_req["start"] == 10 and chunk_req["end"] == 19
+
+                up = await http.post(
+                    f"/api/cast/{sid}/chunk/{chunk_req['req_id']}",
+                    headers={**headers, "Content-Type": "application/octet-stream"},
+                    content=fake_movie[10:20],
+                )
+                assert up.status_code == 200
+
+                stream_resp = await stream_task
+                assert stream_resp.status_code == 206
+                assert stream_resp.content == b"ABCDEFGHIJ"
+                assert stream_resp.headers["content-range"] == f"bytes 10-19/{len(fake_movie)}"
+
+                # Laptop Cinema Player WS sync & remote control
+                async with websockets.connect(f"{base_ws}/ws/cast-player/{sid}") as player_ws:
+                    connected_push = json.loads(await phone_ws.recv())
+                    assert connected_push["player_connected"] is True
+
+                    await player_ws.send(
+                        json.dumps(
+                            {
+                                "type": "player_state",
+                                "playing": True,
+                                "current_time": 42.5,
+                                "duration": 180.0,
+                                "volume": 0.8,
+                                "muted": False,
+                            }
+                        )
+                    )
+                    state_push = json.loads(await phone_ws.recv())
+                    assert state_push["playing"] is True and state_push["current_time"] == 42.5
+
+                    await phone_ws.send(
+                        json.dumps({"type": "cast_control", "action": "seek_by", "value": 10})
+                    )
+                    player_cmd = json.loads(await player_ws.recv())
+                    assert player_cmd == {"type": "cast_control", "action": "seek_by", "value": 10.0}
+
+                    await phone_ws.send(json.dumps({"type": "cast_stop"}))
+                    assert json.loads(await player_ws.recv()) == {"type": "cast_stop"}
+                    stopped_push = json.loads(await phone_ws.recv())
+                    assert stopped_push == {"type": "cast_status", "active": False}
+
+    try:
+        asyncio.run(_run_cast_flow())
+    finally:
+        server.should_exit = True
+        srv_thread.join(timeout=3.0)
+
+

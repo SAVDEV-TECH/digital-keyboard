@@ -37,6 +37,7 @@ const QUICK_ACTION_MAP = new Map(QUICK_ACTION_CATALOG.map((a) => [a.id, a]));
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("type");
+  const [isTypingFullscreen, setIsTypingFullscreen] = useState<boolean>(false);
   const [heldModifiers, setHeldModifiers] =
     useState<Record<ModifierKeyName, boolean>>(INITIAL_MODIFIERS);
   const { settings, updateSettings } = useAppSettings();
@@ -113,83 +114,97 @@ export default function HomePage() {
   const pinnedActions = settings.quickBar
     .map((id) => QUICK_ACTION_MAP.get(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a));
+  const fullscreenActive = activeTab === "type" && isTypingFullscreen;
 
   return (
     <div
       data-theme={settings.theme}
-      className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100"
+      className={`mx-auto flex h-dvh w-full flex-col overflow-hidden bg-zinc-950 text-zinc-100 ${
+        fullscreenActive ? "max-w-none" : "max-w-lg"
+      }`}
     >
-      {/* Top status bar */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-label={isConnected ? "Connected" : "Reconnecting"}
-            className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
-                {socket.hostname || "Laptop"}
-              </h1>
-              {socket.isEncrypted && (
-                <span
-                  title="Encrypted HTTPS / WSS connection"
-                  className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
-                >
-                  🔒 TLS
-                </span>
-              )}
-              {socket.remembered && (
-                <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                  Saved
-                </span>
-              )}
-              {batteryPct !== null && (
-                <span
-                  title="Laptop battery"
-                  className="shrink-0 rounded-md bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
-                >
-                  {batteryCharging ? "⚡" : "🔋"}
-                  {batteryPct}%
-                </span>
-              )}
+      {/* Top status bar (hidden in Fullscreen Typing Mode) */}
+      {!fullscreenActive && (
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              aria-label={isConnected ? "Connected" : "Reconnecting"}
+              className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
+                  {socket.hostname || "Laptop"}
+                </h1>
+                {socket.isEncrypted && (
+                  <span
+                    title="Encrypted HTTPS / WSS connection"
+                    className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                  >
+                    🔒 TLS
+                  </span>
+                )}
+                {socket.remembered && (
+                  <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                    Saved
+                  </span>
+                )}
+                {socket.castStatus?.active && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("more")}
+                    className="shrink-0 rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200"
+                  >
+                    🎬 Casting
+                  </button>
+                )}
+                {batteryPct !== null && (
+                  <span
+                    title="Laptop battery"
+                    className="shrink-0 rounded-md bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-300"
+                  >
+                    {batteryCharging ? "⚡" : "🔋"}
+                    {batteryPct}%
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                {isConnected
+                  ? socket.latencyMs !== null
+                    ? `Connected · ${socket.latencyMs}ms`
+                    : "Connected"
+                  : "Reconnecting..."}
+              </p>
             </div>
-            <p className="text-[11px] text-zinc-400">
-              {isConnected
-                ? socket.latencyMs !== null
-                  ? `Connected · ${socket.latencyMs}ms`
-                  : "Connected"
-                : "Reconnecting..."}
-            </p>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="Privacy Boss Key (Mute and hide windows)"
-            title="Mute audio & hide all windows"
-            onClick={() => {
-              triggerHaptic(20);
-              socket.send({ type: "privacy_shield", mode: "hide_mute" });
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-sm text-amber-300 active:scale-95 active:bg-amber-500/20"
-          >
-            🛡
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Privacy Boss Key (Mute and hide windows)"
+              title="Mute audio & hide all windows"
+              onClick={() => {
+                triggerHaptic(20);
+                socket.send({ type: "privacy_shield", mode: "hide_mute" });
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-sm text-amber-300 active:scale-95 active:bg-amber-500/20"
+            >
+              🛡
+            </button>
 
-          <button
-            type="button"
-            onClick={socket.disconnect}
-            className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-300 active:bg-zinc-800"
-          >
-            Disconnect
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={socket.disconnect}
+              className="h-8 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-300 active:bg-zinc-800"
+            >
+              Disconnect
+            </button>
+          </div>
+        </header>
+      )}
 
-      {/* V6: Customizable Quick-Action Bar */}
-      {settings.showQuickBar && pinnedActions.length > 0 && (
+      {/* V6: Customizable Quick-Action Bar (hidden in Fullscreen Typing Mode) */}
+      {!fullscreenActive && settings.showQuickBar && pinnedActions.length > 0 && (
         <div
           aria-label="Quick actions bar"
           className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-zinc-800/80 bg-zinc-950 px-3 py-1.5"
@@ -211,12 +226,19 @@ export default function HomePage() {
       )}
 
       {/* Active tab content */}
-      <main className="min-h-0 flex-1 overflow-y-auto p-3">
+      <main
+        className={`min-h-0 flex-1 overflow-y-auto ${
+          fullscreenActive ? "p-2" : "p-3"
+        }`}
+      >
         {activeTab === "type" && (
           <TypeTab
             send={socket.send}
             heldModifiers={heldModifiers}
             onToggleModifier={toggleModifier}
+            isFullscreen={isTypingFullscreen}
+            autoFullscreen={settings.autoFullscreenTyping}
+            onSetFullscreen={setIsTypingFullscreen}
           />
         )}
         {activeTab === "keys" && (
@@ -252,6 +274,9 @@ export default function HomePage() {
             laptopStatus={socket.laptopStatus}
             audioStatus={socket.audioStatus}
             timerStatus={socket.timerStatus}
+            castStatus={socket.castStatus}
+            activeCastFile={socket.activeCastFile}
+            onRegisterCastFile={socket.registerCastFile}
             settings={settings}
             onUpdateSettings={updateSettings}
             onForgetSavedSession={socket.forgetSavedSession}
@@ -259,34 +284,41 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Bottom tab bar */}
-      <nav
-        aria-label="Primary tabs"
-        className="grid shrink-0 grid-cols-5 gap-1 border-t border-zinc-800/80 bg-zinc-950 px-1.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-      >
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors active:scale-95 ${
-                isActive
-                  ? "bg-zinc-800 text-white"
-                  : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-              }`}
-            >
-              <span aria-hidden="true" className="text-base leading-none">
-                {tab.icon}
-              </span>
-              <span className="truncate">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Bottom tab bar (hidden in Fullscreen Typing Mode) */}
+      {!fullscreenActive && (
+        <nav
+          aria-label="Primary tabs"
+          className="grid shrink-0 grid-cols-5 gap-1 border-t border-zinc-800/80 bg-zinc-950 px-1.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        >
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id !== "type") {
+                    setIsTypingFullscreen(false);
+                  }
+                }}
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors active:scale-95 ${
+                  isActive
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+                }`}
+              >
+                <span aria-hidden="true" className="text-base leading-none">
+                  {tab.icon}
+                </span>
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

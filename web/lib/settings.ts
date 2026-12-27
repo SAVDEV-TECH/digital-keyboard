@@ -94,6 +94,7 @@ export interface AppSettings {
   haptics: boolean;
   naturalScroll: boolean;
   tapToClick: boolean;
+  autoFullscreenTyping: boolean;
   showQuickBar: boolean;
   quickBar: QuickActionId[];
 }
@@ -112,6 +113,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   haptics: true,
   naturalScroll: true,
   tapToClick: true,
+  autoFullscreenTyping: true,
   showQuickBar: true,
   quickBar: DEFAULT_QUICK_BAR,
 };
@@ -150,6 +152,10 @@ function parseSettings(raw: string | null): AppSettings {
         typeof parsed.naturalScroll === "boolean" ? parsed.naturalScroll : true,
       tapToClick:
         typeof parsed.tapToClick === "boolean" ? parsed.tapToClick : true,
+      autoFullscreenTyping:
+        typeof parsed.autoFullscreenTyping === "boolean"
+          ? parsed.autoFullscreenTyping
+          : true,
       showQuickBar:
         typeof parsed.showQuickBar === "boolean" ? parsed.showQuickBar : true,
       quickBar,
