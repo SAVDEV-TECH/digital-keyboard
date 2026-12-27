@@ -12,8 +12,10 @@ if not (WEB_OUT_DIR / "index.html").is_file():
 
 hiddenimports = [
     "auth",
+    "autostart",
     "keys",
     "mouse",
+    "tray",
     "ui",
     "uvicorn.logging",
     "uvicorn.loops",
@@ -36,6 +38,9 @@ hiddenimports = [
     "anyio._backends._asyncio",
     "pynput.keyboard._win32",
     "pynput.mouse._win32",
+    "pystray",
+    "pystray._win32",
+    "pystray._util.win32",
     "PIL._tkinter_finder",
 ]
 

@@ -22,7 +22,12 @@ _AGENT_DIR = Path(__file__).resolve().parent
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
-from auth import AuthManager  # noqa: E402
+from auth import AuthManager, default_paired_devices_path  # noqa: E402
+from autostart import (  # noqa: E402
+    is_autostart_enabled,
+    is_autostart_supported,
+    set_autostart_enabled,
+)
 from keys import KeyController  # noqa: E402
 from mouse import MouseController  # noqa: E402
 from ui import UIEvent  # noqa: E402
@@ -111,7 +116,7 @@ def render_qr_text(url: str) -> str:
 
 
 class AgentController:
-    """Coordinates auth, single active phone connection, and input safety."""
+    """Coordinates auth, single active phone connection, clipboard sync, and input safety."""
 
     def __init__(
         self,
@@ -121,12 +126,13 @@ class AgentController:
         mouse: MouseController | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
-        self.auth = auth or AuthManager()
+        self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
         self.keys = keys or KeyController()
         self.mouse = mouse or MouseController()
         self._on_ui_event = on_ui_event
         self._active_ws: WebSocket | None = None
         self._active_ip: str = ""
+        self._active_device_name: str = ""
         self._lock = asyncio.Lock()
 
     def set_ui_callback(self, callback: Callable[[UIEvent], None] | None) -> None:
@@ -149,6 +155,10 @@ class AgentController:
         return self._active_ip
 
     @property
+    def active_device_name(self) -> str:
+        return self._active_device_name
+
+    @property
     def is_connected(self) -> bool:
         return self._active_ws is not None
 
@@ -158,6 +168,7 @@ class AgentController:
         client_ip: str,
         *,
         via_pin: bool,
+        device_name: str = "Phone",
     ) -> bool:
         """Register ws as the sole active controller, kicking any prior phone."""
         kicked_previous = False
@@ -171,6 +182,7 @@ class AgentController:
                 kicked_previous = True
             self._active_ws = ws
             self._active_ip = client_ip
+            self._active_device_name = device_name
 
         if previous_ws is not None:
             self.release_all_inputs()
@@ -179,7 +191,7 @@ class AgentController:
                     {
                         "type": "notice",
                         "code": "kicked",
-                        "message": "Disconnected because another phone paired.",
+                        "message": "Disconnected because another phone connected.",
                     }
                 )
             except Exception:
@@ -190,11 +202,28 @@ class AgentController:
                 pass
 
         notice = ""
-        if kicked_previous and via_pin:
-            notice = f"New phone ({client_ip}) paired; disconnected previous phone ({previous_ip})."
+        if kicked_previous:
+            action_word = "paired" if via_pin else "connected"
+            notice = (
+                f"{device_name} ({client_ip}) {action_word}; "
+                f"disconnected previous phone ({previous_ip})."
+            )
             print(f"[notice] {notice}")
 
-        self.emit_ui(UIEvent(kind="connected", client_ip=client_ip, message=notice))
+        self.emit_ui(
+            UIEvent(
+                kind="connected",
+                client_ip=client_ip,
+                device_name=device_name,
+                message=notice,
+            )
+        )
+        self.emit_ui(
+            UIEvent(
+                kind="devices",
+                device_names=tuple(d.name for d in self.auth.paired_devices),
+            )
+        )
         return kicked_previous
 
     async def deactivate_connection(self, ws: WebSocket) -> None:
@@ -204,6 +233,7 @@ class AgentController:
             if self._active_ws is ws:
                 self._active_ws = None
                 self._active_ip = ""
+                self._active_device_name = ""
                 was_active = True
 
         if was_active:
@@ -222,6 +252,7 @@ class AgentController:
             ws_to_close = self._active_ws
             self._active_ws = None
             self._active_ip = ""
+            self._active_device_name = ""
 
         if revoke_token:
             self.auth.revoke_session()
@@ -245,8 +276,18 @@ class AgentController:
 
         self.emit_ui(UIEvent(kind="disconnected", message=message))
 
+    async def forget_all_devices(self) -> int:
+        """Forget every remembered phone and disconnect any active session."""
+        removed = self.auth.forget_all_devices()
+        await self.force_disconnect(
+            revoke_token=True,
+            message="All remembered phones were forgotten on laptop.",
+        )
+        self.emit_ui(UIEvent(kind="devices", device_names=()))
+        return removed
+
     def handle_authenticated_message(self, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Execute a validated input command. Returns reply dict only for ping/error."""
+        """Execute a validated command. Returns reply dict for ping/clipboard/error."""
         msg_type = payload.get("type")
 
         if msg_type == "ping":
@@ -308,6 +349,23 @@ class AgentController:
                 self.mouse.scroll(dx, dy)
                 return None
 
+            if msg_type == "clipboard_set":
+                value = payload.get("value")
+                if not isinstance(value, str):
+                    raise ValueError("clipboard_set.value must be a string")
+                ok = self.keys.set_clipboard(value)
+                if ok:
+                    return {"type": "clipboard_result", "ok": True}
+                return {
+                    "type": "clipboard_result",
+                    "ok": False,
+                    "message": "Could not write to laptop clipboard.",
+                }
+
+            if msg_type == "clipboard_get":
+                value = self.keys.get_clipboard()
+                return {"type": "clipboard", "value": value}
+
             return {"type": "error", "message": f"Unknown message type: {msg_type!r}"}
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
@@ -315,7 +373,7 @@ class AgentController:
 
 def create_app(controller: AgentController | None = None) -> FastAPI:
     agent = controller or AgentController()
-    app = FastAPI(title="Digital Keyboard Agent", version="1.0.0")
+    app = FastAPI(title="Digital Keyboard Agent", version="2.0.0")
     app.state.controller = agent
 
     app.add_middleware(
@@ -329,8 +387,10 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "version": "2.0.0",
             "hostname": socket.gethostname(),
             "connected": agent.is_connected,
+            "remembered_devices": len(agent.auth.paired_devices),
         }
 
     @app.websocket("/ws")
@@ -366,11 +426,18 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
 
                     pin = payload.get("pin")
                     token = payload.get("token")
+                    remember = bool(payload.get("remember", False))
+                    raw_device_name = payload.get("device_name")
+                    device_name = raw_device_name if isinstance(raw_device_name, str) else None
 
                     if isinstance(token, str) and token:
-                        outcome = agent.auth.verify_token(token)
+                        outcome = agent.auth.verify_token(token, device_name=device_name)
                     elif isinstance(pin, str):
-                        outcome = agent.auth.verify_pin(pin)
+                        outcome = agent.auth.verify_pin(
+                            pin,
+                            remember=remember,
+                            device_name=device_name,
+                        )
                     else:
                         await ws.send_json(
                             {
@@ -387,6 +454,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                             ws,
                             client_ip,
                             via_pin=outcome.via_pin,
+                            device_name=outcome.device_name,
                         )
                         await ws.send_json(
                             {
@@ -394,6 +462,8 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                                 "ok": True,
                                 "token": outcome.token,
                                 "hostname": socket.gethostname(),
+                                "remembered": outcome.remembered,
+                                "device_name": outcome.device_name,
                             }
                         )
                     else:
@@ -458,7 +528,7 @@ def print_startup_banner(host: str, port: int, pin: str) -> None:
     formatted_pin = f"{pin[:3]} {pin[3:]}"
 
     print("=" * 56)
-    print("  Digital Keyboard Agent")
+    print("  Digital Keyboard Agent v2.0.0")
     print("=" * 56)
     print(f"  Laptop   : {socket.gethostname()}")
     print(f"  LAN IP   : {lan_ip}")
@@ -495,7 +565,15 @@ def _can_launch_gui() -> bool:
         return False
 
 
-def run_with_gui(agent: AgentController, app: FastAPI, host: str, port: int) -> None:
+def run_with_gui(
+    agent: AgentController,
+    app: FastAPI,
+    host: str,
+    port: int,
+    *,
+    start_minimized: bool = False,
+) -> None:
+    from tray import TrayController
     from ui import AgentWindow
 
     _ensure_stdio_for_windowed_exe()
@@ -524,6 +602,9 @@ def run_with_gui(agent: AgentController, app: FastAPI, host: str, port: int) -> 
     server_thread = threading.Thread(target=_serve, daemon=True)
     server_thread.start()
 
+    window_holder: dict[str, AgentWindow] = {}
+    tray_holder: dict[str, TrayController] = {}
+
     def _disconnect() -> None:
         loop = loop_holder.get("loop")
         if loop and not loop.is_closed():
@@ -548,7 +629,41 @@ def run_with_gui(agent: AgentController, app: FastAPI, host: str, port: int) -> 
             )
         return new_pin
 
+    def _forget_all() -> int:
+        loop = loop_holder.get("loop")
+        if loop and not loop.is_closed():
+            fut = asyncio.run_coroutine_threadsafe(agent.forget_all_devices(), loop)
+            try:
+                return int(fut.result(timeout=1.5))
+            except Exception:
+                return agent.auth.forget_all_devices()
+        return agent.auth.forget_all_devices()
+
+    def _set_autostart(desired: bool) -> bool:
+        set_autostart_enabled(desired)
+        actual = is_autostart_enabled()
+        win = window_holder.get("window")
+        if win is not None:
+            win.push_event(UIEvent(kind="autostart", autostart_enabled=actual))
+        return actual
+
+    def _toggle_autostart_from_tray() -> bool:
+        return _set_autostart(not is_autostart_enabled())
+
+    def _copy_to_clipboard(text: str, label: str) -> None:
+        copied = False
+        try:
+            copied = agent.keys.set_clipboard(text)
+        except Exception:
+            copied = False
+        win = window_holder.get("window")
+        if win is not None and copied:
+            win.push_event(UIEvent(kind="notice", message=f"Copied {label} to clipboard."))
+
     def _stop() -> None:
+        tray_inst = tray_holder.get("tray")
+        if tray_inst is not None:
+            tray_inst.stop()
         loop = loop_holder.get("loop")
         if loop and not loop.is_closed():
             fut = asyncio.run_coroutine_threadsafe(
@@ -563,17 +678,61 @@ def run_with_gui(agent: AgentController, app: FastAPI, host: str, port: int) -> 
         server.should_exit = True
         server_thread.join(timeout=2.0)
 
+    def _show_window() -> None:
+        win = window_holder.get("window")
+        if win is not None:
+            win.show_window()
+
+    def _quit_from_tray() -> None:
+        win = window_holder.get("window")
+        if win is not None:
+            win.request_quit()
+        else:
+            _stop()
+
+    tray = TrayController(
+        on_show=_show_window,
+        on_copy_url=lambda: _copy_to_clipboard(url, "URL"),
+        on_copy_pin=lambda: _copy_to_clipboard(agent.auth.pin, "PIN"),
+        on_disconnect=_disconnect,
+        on_toggle_autostart=_toggle_autostart_from_tray,
+        is_autostart_enabled=is_autostart_enabled,
+        is_autostart_supported=is_autostart_supported,
+        on_quit=_quit_from_tray,
+    )
+    tray_started = tray.start()
+    tray_holder["tray"] = tray
+
     window = AgentWindow(
         url=url,
         initial_pin=agent.auth.pin,
+        initial_devices=[d.name for d in agent.auth.paired_devices],
+        autostart_supported=is_autostart_supported(),
+        initial_autostart=is_autostart_enabled(),
+        minimize_to_tray=tray_started,
+        start_minimized=start_minimized and tray_started,
         on_disconnect=_disconnect,
         on_new_pin=_new_pin,
+        on_forget_all=_forget_all,
+        on_toggle_autostart=_set_autostart,
         on_stop=_stop,
     )
-    agent.set_ui_callback(window.push_event)
+    window_holder["window"] = window
+
+    def _dispatch_ui_event(event: UIEvent) -> None:
+        window.push_event(event)
+        if tray_started:
+            if event.kind == "connected":
+                label = event.device_name or event.client_ip
+                tray.set_status(connected=True, label=label)
+            elif event.kind == "disconnected":
+                tray.set_status(connected=False)
+
+    agent.set_ui_callback(_dispatch_ui_event)
     try:
         window.run()
     finally:
+        tray.stop()
         agent.release_all_inputs()
         server.should_exit = True
 
@@ -596,6 +755,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run in terminal mode without opening the desktop window",
     )
+    parser.add_argument(
+        "--minimized",
+        action="store_true",
+        help="Start hidden in the system tray (Windows GUI mode)",
+    )
     return parser.parse_args()
 
 
@@ -609,7 +773,13 @@ if __name__ == "__main__":
     args = parse_args()
     use_gui = (not args.headless) and _can_launch_gui()
     if use_gui:
-        run_with_gui(controller, app, args.host, args.port)
+        run_with_gui(
+            controller,
+            app,
+            args.host,
+            args.port,
+            start_minimized=args.minimized,
+        )
     else:
         print_startup_banner(args.host, args.port, controller.auth.pin)
         uvicorn_kwargs: dict[str, Any] = {

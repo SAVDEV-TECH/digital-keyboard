@@ -11,14 +11,17 @@ from PIL import Image, ImageTk
 
 @dataclass(frozen=True)
 class UIEvent:
-    kind: str  # "connected" | "disconnected" | "notice" | "pin"
+    kind: str  # "connected" | "disconnected" | "notice" | "pin" | "devices" | "show" | "quit" | "autostart"
     client_ip: str = ""
+    device_name: str = ""
     message: str = ""
     pin: str = ""
+    device_names: tuple[str, ...] = ()
+    autostart_enabled: bool | None = None
 
 
 class AgentWindow:
-    """Tkinter desktop window displaying QR code, PIN, status, Disconnect and Stop."""
+    """Tkinter desktop window displaying QR code, PIN, remembered phones, autostart, and controls."""
 
     def __init__(
         self,
@@ -28,6 +31,13 @@ class AgentWindow:
         on_disconnect: Callable[[], None],
         on_new_pin: Callable[[], str],
         on_stop: Callable[[], None],
+        on_forget_all: Callable[[], int] | None = None,
+        on_toggle_autostart: Callable[[bool], bool] | None = None,
+        initial_devices: list[str] | None = None,
+        autostart_supported: bool = False,
+        initial_autostart: bool = False,
+        minimize_to_tray: bool = False,
+        start_minimized: bool = False,
     ) -> None:
         import tkinter as tk
 
@@ -36,14 +46,20 @@ class AgentWindow:
         self._on_disconnect = on_disconnect
         self._on_new_pin = on_new_pin
         self._on_stop = on_stop
+        self._on_forget_all = on_forget_all
+        self._on_toggle_autostart = on_toggle_autostart
+        self._minimize_to_tray = minimize_to_tray
         self._events: queue.Queue[UIEvent] = queue.Queue()
         self._closing = False
 
         self.root = tk.Tk()
-        self.root.title("Digital Keyboard Agent")
+        self.root.title("Digital Keyboard Agent v2")
         self.root.configure(bg="#09090b")
         self.root.resizable(False, False)
-        self.root.protocol("WM_DELETE_WINDOW", self._handle_stop)
+        self.root.protocol(
+            "WM_DELETE_WINDOW",
+            self._handle_hide_to_tray if minimize_to_tray else self._handle_stop,
+        )
 
         # Build QR code image
         qr = qrcode.QRCode(
@@ -55,10 +71,10 @@ class AgentWindow:
         qr.add_data(url)
         qr.make(fit=True)
         pil_img = qr.make_image(fill_color="#09090b", back_color="#ffffff").convert("RGB")
-        pil_img = pil_img.resize((220, 220), Image.Resampling.NEAREST)
+        pil_img = pil_img.resize((200, 200), Image.Resampling.NEAREST)
         self._qr_photo = ImageTk.PhotoImage(pil_img)
 
-        container = tk.Frame(self.root, bg="#09090b", padx=24, pady=20)
+        container = tk.Frame(self.root, bg="#09090b", padx=22, pady=18)
         container.pack(fill="both", expand=True)
 
         # Header
@@ -76,7 +92,7 @@ class AgentWindow:
             font=("Segoe UI", 9),
             fg="#a1a1aa",
             bg="#09090b",
-        ).pack(anchor="center", pady=(2, 12))
+        ).pack(anchor="center", pady=(2, 10))
 
         # Status badge
         self._status_frame = tk.Frame(
@@ -87,7 +103,7 @@ class AgentWindow:
             padx=12,
             pady=8,
         )
-        self._status_frame.pack(fill="x", pady=(0, 14))
+        self._status_frame.pack(fill="x", pady=(0, 12))
 
         self._status_dot = tk.Label(
             self._status_frame,
@@ -109,7 +125,7 @@ class AgentWindow:
 
         # QR Card
         qr_card = tk.Frame(container, bg="#ffffff", padx=8, pady=8)
-        qr_card.pack(anchor="center", pady=(0, 12))
+        qr_card.pack(anchor="center", pady=(0, 10))
         tk.Label(qr_card, image=self._qr_photo, bg="#ffffff").pack()
 
         tk.Label(
@@ -126,7 +142,7 @@ class AgentWindow:
             font=("Consolas", 10, "bold"),
             fg="#38bdf8",
             bg="#09090b",
-        ).pack(anchor="center", pady=(2, 14))
+        ).pack(anchor="center", pady=(2, 12))
 
         # PIN Card
         pin_card = tk.Frame(
@@ -135,7 +151,7 @@ class AgentWindow:
             highlightbackground="#27272a",
             highlightthickness=1,
             padx=16,
-            pady=10,
+            pady=8,
         )
         pin_card.pack(fill="x", pady=(0, 10))
 
@@ -150,11 +166,83 @@ class AgentWindow:
         self._pin_label = tk.Label(
             pin_card,
             text=self._format_pin(initial_pin),
-            font=("Consolas", 24, "bold"),
+            font=("Consolas", 22, "bold"),
             fg="#10b981",
             bg="#18181b",
         )
         self._pin_label.pack(anchor="center", pady=(2, 0))
+
+        # Remembered phones card
+        devices_card = tk.Frame(
+            container,
+            bg="#18181b",
+            highlightbackground="#27272a",
+            highlightthickness=1,
+            padx=12,
+            pady=8,
+        )
+        devices_card.pack(fill="x", pady=(0, 10))
+
+        devices_top = tk.Frame(devices_card, bg="#18181b")
+        devices_top.pack(fill="x")
+
+        self._devices_title = tk.Label(
+            devices_top,
+            text="Remembered phones: 0",
+            font=("Segoe UI", 9, "bold"),
+            fg="#e4e4e7",
+            bg="#18181b",
+        )
+        self._devices_title.pack(side="left")
+
+        self._forget_btn = tk.Button(
+            devices_top,
+            text="Forget all",
+            command=self._handle_forget_all,
+            state="disabled",
+            font=("Segoe UI", 8, "bold"),
+            fg="#fca5a5",
+            bg="#27272a",
+            activebackground="#3f3f46",
+            activeforeground="#fecaca",
+            disabledforeground="#52525b",
+            relief="flat",
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._forget_btn.pack(side="right")
+
+        self._devices_list_label = tk.Label(
+            devices_card,
+            text="No remembered phones yet",
+            font=("Segoe UI", 8),
+            fg="#a1a1aa",
+            bg="#18181b",
+            wraplength=260,
+            justify="left",
+            anchor="w",
+        )
+        self._devices_list_label.pack(fill="x", pady=(4, 0))
+
+        # Start with Windows toggle
+        self._autostart_var = tk.BooleanVar(value=initial_autostart)
+        self._autostart_chk = tk.Checkbutton(
+            container,
+            text="Start with Windows (minimized to tray)",
+            variable=self._autostart_var,
+            command=self._handle_toggle_autostart,
+            state="normal" if autostart_supported else "disabled",
+            font=("Segoe UI", 9),
+            fg="#d4d4d8",
+            bg="#09090b",
+            activebackground="#09090b",
+            activeforeground="#ffffff",
+            selectcolor="#18181b",
+            disabledforeground="#52525b",
+            cursor="hand2" if autostart_supported else "arrow",
+        )
+        self._autostart_chk.pack(anchor="w", pady=(0, 8))
 
         # Notice area (for takeovers / lockouts / status messages)
         self._notice_label = tk.Label(
@@ -166,11 +254,11 @@ class AgentWindow:
             wraplength=280,
             justify="center",
         )
-        self._notice_label.pack(fill="x", pady=(0, 10))
+        self._notice_label.pack(fill="x", pady=(0, 8))
 
         # Action buttons
         btn_row = tk.Frame(container, bg="#09090b")
-        btn_row.pack(fill="x", pady=(4, 0))
+        btn_row.pack(fill="x", pady=(2, 0))
 
         self._disconnect_btn = tk.Button(
             btn_row,
@@ -222,13 +310,23 @@ class AgentWindow:
         )
         self._stop_btn.pack(side="left", expand=True, fill="x")
 
+        footer_text = (
+            "Close hides to system tray · Click Stop or tray → Quit to exit"
+            if minimize_to_tray
+            else "Local network only · Close or click Stop to release all keys"
+        )
         tk.Label(
             container,
-            text="Local network only · Close or click Stop to release all keys",
+            text=footer_text,
             font=("Segoe UI", 8),
             fg="#71717a",
             bg="#09090b",
-        ).pack(anchor="center", pady=(12, 0))
+        ).pack(anchor="center", pady=(10, 0))
+
+        self._update_devices_display(tuple(initial_devices or ()))
+
+        if start_minimized and minimize_to_tray:
+            self.root.withdraw()
 
         self.root.after(100, self._poll_events)
 
@@ -237,8 +335,29 @@ class AgentWindow:
         return f"{pin[:3]} {pin[3:]}" if len(pin) == 6 else pin
 
     def push_event(self, event: UIEvent) -> None:
-        """Thread-safe method for background FastAPI server to update the UI."""
+        """Thread-safe method for background server or tray to update the UI."""
         self._events.put(event)
+
+    def show_window(self) -> None:
+        """Thread-safe request to restore and focus the desktop window."""
+        self.push_event(UIEvent(kind="show"))
+
+    def request_quit(self) -> None:
+        """Thread-safe request to stop the agent and close the window."""
+        self.push_event(UIEvent(kind="quit"))
+
+    def _update_devices_display(self, device_names: tuple[str, ...]) -> None:
+        count = len(device_names)
+        self._devices_title.configure(text=f"Remembered phones: {count}")
+        if count == 0:
+            self._devices_list_label.configure(text="No remembered phones yet")
+            self._forget_btn.configure(state="disabled")
+        else:
+            shown = ", ".join(device_names[:4])
+            if count > 4:
+                shown += f" +{count - 4} more"
+            self._devices_list_label.configure(text=shown)
+            self._forget_btn.configure(state="normal")
 
     def _poll_events(self) -> None:
         if self._closing:
@@ -255,7 +374,13 @@ class AgentWindow:
     def _apply_event(self, ev: UIEvent) -> None:
         if ev.kind == "connected":
             self._status_dot.configure(fg="#10b981")
-            label = f"Connected ({ev.client_ip})" if ev.client_ip else "Connected"
+            who = ev.device_name or ev.client_ip
+            if ev.device_name and ev.client_ip:
+                label = f"Connected: {ev.device_name} ({ev.client_ip})"
+            elif who:
+                label = f"Connected ({who})"
+            else:
+                label = "Connected"
             self._status_label.configure(text=label, fg="#10b981")
             self._disconnect_btn.configure(state="normal", bg="#d97706")
             if ev.message:
@@ -272,6 +397,22 @@ class AgentWindow:
             self._notice_label.configure(text=ev.message, fg="#fbbf24")
         elif ev.kind == "pin":
             self._pin_label.configure(text=self._format_pin(ev.pin))
+        elif ev.kind == "devices":
+            self._update_devices_display(ev.device_names)
+        elif ev.kind == "autostart" and ev.autostart_enabled is not None:
+            self._autostart_var.set(ev.autostart_enabled)
+        elif ev.kind == "show":
+            self.root.deiconify()
+            self.root.lift()
+            try:
+                self.root.focus_force()
+            except Exception:
+                pass
+        elif ev.kind == "quit":
+            self._handle_stop()
+
+    def _handle_hide_to_tray(self) -> None:
+        self.root.withdraw()
 
     def _handle_disconnect(self) -> None:
         self._on_disconnect()
@@ -281,8 +422,33 @@ class AgentWindow:
         new_pin = self._on_new_pin()
         self._pin_label.configure(text=self._format_pin(new_pin))
         self._notice_label.configure(
-            text="Generated a new PIN and cleared existing sessions.",
+            text="Generated a new PIN and disconnected active session.",
             fg="#38bdf8",
+        )
+
+    def _handle_forget_all(self) -> None:
+        if self._on_forget_all is None:
+            return
+        removed = self._on_forget_all()
+        self._update_devices_display(())
+        self._notice_label.configure(
+            text=f"Forgot {removed} remembered {'phone' if removed == 1 else 'phones'}.",
+            fg="#fca5a5",
+        )
+
+    def _handle_toggle_autostart(self) -> None:
+        if self._on_toggle_autostart is None:
+            return
+        desired = bool(self._autostart_var.get())
+        actual = self._on_toggle_autostart(desired)
+        self._autostart_var.set(actual)
+        self._notice_label.configure(
+            text=(
+                "Enabled Start with Windows."
+                if actual
+                else "Disabled Start with Windows."
+            ),
+            fg="#a1a1aa",
         )
 
     def _handle_stop(self) -> None:

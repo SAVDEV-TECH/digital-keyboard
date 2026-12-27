@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 MAX_TEXT_LENGTH = 5000
 MAX_BACKSPACE_COUNT = 5000
+MAX_CLIPBOARD_LENGTH = 50_000
 
 SPECIAL_KEY_NAMES: frozenset[str] = frozenset(
     {
@@ -32,6 +33,12 @@ SPECIAL_KEY_NAMES: frozenset[str] = frozenset(
         "win",
         "print_screen",
         "caps_lock",
+        "volume_up",
+        "volume_down",
+        "volume_mute",
+        "media_play_pause",
+        "media_next",
+        "media_previous",
         *(f"f{i}" for i in range(1, 13)),
     }
 )
@@ -126,6 +133,58 @@ def _set_windows_clipboard_unicode(text: str) -> bool:
         user32.CloseClipboard()
 
 
+def _get_windows_clipboard_unicode() -> str | None:
+    """Read UTF-16LE text from the Windows clipboard using Win32 ctypes."""
+    if sys.platform != "win32":
+        return None
+
+    CF_UNICODETEXT = 13
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.restype = ctypes.c_int
+    user32.IsClipboardFormatAvailable.argtypes = [ctypes.c_uint]
+    user32.IsClipboardFormatAvailable.restype = ctypes.c_int
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = ctypes.c_int
+
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.c_int
+
+    opened = False
+    for _ in range(5):
+        if user32.OpenClipboard(None):
+            opened = True
+            break
+        time.sleep(0.01)
+
+    if not opened:
+        return None
+
+    try:
+        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return ""
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ""
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return ""
+        try:
+            text = ctypes.wstring_at(ptr)
+            return text[:MAX_CLIPBOARD_LENGTH]
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
 def _lock_windows_workstation() -> bool:
     """Lock the Windows workstation directly (Windows blocks synthetic Win+L)."""
     if sys.platform != "win32":
@@ -162,6 +221,18 @@ def _build_pynput_key_map() -> dict[str, Any]:
         "print_screen": Key.print_screen,
         "caps_lock": Key.caps_lock,
     }
+    media_attrs = {
+        "volume_up": "media_volume_up",
+        "volume_down": "media_volume_down",
+        "volume_mute": "media_volume_mute",
+        "media_play_pause": "media_play_pause",
+        "media_next": "media_next",
+        "media_previous": "media_previous",
+    }
+    for name, attr in media_attrs.items():
+        key_val = getattr(Key, attr, None)
+        if key_val is not None:
+            mapping[name] = key_val
     for i in range(1, 13):
         mapping[f"f{i}"] = getattr(Key, f"f{i}")
     return mapping
@@ -175,13 +246,32 @@ class KeyController:
         backend: KeyboardBackend | None = None,
         key_map: dict[str, Any] | None = None,
         clipboard_setter: Any = None,
+        clipboard_getter: Any = None,
         workstation_locker: Any = None,
     ) -> None:
         self._backend = backend
         self._key_map = key_map
         self._clipboard_setter = clipboard_setter or _set_windows_clipboard_unicode
+        self._clipboard_getter = clipboard_getter or _get_windows_clipboard_unicode
         self._workstation_locker = workstation_locker or _lock_windows_workstation
         self._held_keys: list[str] = []
+
+    def set_clipboard(self, value: str) -> bool:
+        """Write text directly to the laptop clipboard (size-limited)."""
+        if not isinstance(value, str):
+            raise ValueError("Clipboard value must be a string")
+        if len(value) > MAX_CLIPBOARD_LENGTH:
+            raise ValueError(
+                f"Clipboard text exceeds max length of {MAX_CLIPBOARD_LENGTH}"
+            )
+        return bool(self._clipboard_setter(value))
+
+    def get_clipboard(self) -> str:
+        """Read current text from the laptop clipboard (empty string if unavailable)."""
+        value = self._clipboard_getter()
+        if not isinstance(value, str):
+            return ""
+        return value[:MAX_CLIPBOARD_LENGTH]
 
     def _ensure_backend(self) -> tuple[KeyboardBackend, dict[str, Any]]:
         if self._backend is None:

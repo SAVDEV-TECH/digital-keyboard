@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerMessage } from "./protocol";
 
 const TOKEN_STORAGE_KEY = "digital_keyboard_session_token";
+const REMEMBERED_STORAGE_KEY = "digital_keyboard_session_remembered";
+const DEVICE_NAME_STORAGE_KEY = "digital_keyboard_device_name";
 const PING_INTERVAL_MS = 10_000;
 const PONG_TIMEOUT_MS = 6_000;
 const BASE_RECONNECT_MS = 1_000;
@@ -16,18 +18,36 @@ export type ConnectionStatus =
   | "reconnecting"
   | "disconnected";
 
+export interface ClipboardSyncFeedback {
+  ok: boolean;
+  message: string;
+  at: number;
+}
+
+export interface SubmitPinOptions {
+  remember?: boolean;
+  deviceName?: string;
+}
+
 export interface AgentSocketState {
   status: ConnectionStatus;
   hasPairedOnce: boolean;
+  hasSavedToken: boolean;
+  remembered: boolean;
+  deviceName: string;
   hostname: string;
   authError: string | null;
   attemptsLeft: number | null;
   retryAfter: number;
   notice: string | null;
   isAuthenticating: boolean;
-  submitPin: (pin: string) => void;
+  laptopClipboard: string | null;
+  clipboardUpdatedAt: number | null;
+  clipboardFeedback: ClipboardSyncFeedback | null;
+  submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
+  forgetSavedSession: () => void;
   reconnect: () => void;
 }
 
@@ -40,6 +60,19 @@ function getWebSocketUrl(): string {
   return `${protocol}//${window.location.host}/ws`;
 }
 
+export function detectDefaultDeviceName(): string {
+  if (typeof navigator === "undefined") {
+    return "Phone";
+  }
+  const ua = navigator.userAgent || "";
+  if (/iPhone/i.test(ua)) return "iPhone";
+  if (/iPad/i.test(ua)) return "iPad";
+  if (/Pixel/i.test(ua)) return "Pixel Phone";
+  if (/Samsung|SM-/i.test(ua)) return "Galaxy Phone";
+  if (/Android/i.test(ua)) return "Android Phone";
+  return "Phone";
+}
+
 function loadStoredToken(): string | null {
   try {
     return window.localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -48,17 +81,50 @@ function loadStoredToken(): string | null {
   }
 }
 
-function saveStoredToken(token: string): void {
+function loadStoredRemembered(): boolean {
+  try {
+    return window.localStorage.getItem(REMEMBERED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function loadStoredDeviceName(): string {
+  try {
+    const saved = window.localStorage.getItem(DEVICE_NAME_STORAGE_KEY);
+    if (saved && saved.trim()) {
+      return saved.trim().slice(0, 48);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return detectDefaultDeviceName();
+}
+
+function saveStoredToken(token: string, remembered: boolean): void {
   try {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(REMEMBERED_STORAGE_KEY, remembered ? "1" : "0");
   } catch {
     // Ignore storage errors in private browsing
+  }
+}
+
+function saveStoredDeviceName(name: string): void {
+  try {
+    const cleaned = name.trim().slice(0, 48);
+    if (cleaned) {
+      window.localStorage.setItem(DEVICE_NAME_STORAGE_KEY, cleaned);
+    }
+  } catch {
+    // Ignore storage errors
   }
 }
 
 function clearStoredToken(): void {
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(REMEMBERED_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -69,12 +135,19 @@ export function useAgentSocket(options?: {
 }): AgentSocketState {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [hasPairedOnce, setHasPairedOnce] = useState<boolean>(false);
+  const [hasSavedToken, setHasSavedToken] = useState<boolean>(false);
+  const [remembered, setRemembered] = useState<boolean>(false);
+  const [deviceName, setDeviceName] = useState<string>("Phone");
   const [hostname, setHostname] = useState<string>("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
   const [retryAfter, setRetryAfter] = useState<number>(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
+  const [laptopClipboard, setLaptopClipboard] = useState<string | null>(null);
+  const [clipboardUpdatedAt, setClipboardUpdatedAt] = useState<number | null>(null);
+  const [clipboardFeedback, setClipboardFeedback] =
+    useState<ClipboardSyncFeedback | null>(null);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -83,12 +156,17 @@ export function useAgentSocket(options?: {
 
   const wsRef = useRef<WebSocket | null>(null);
   const authenticatedRef = useRef<boolean>(false);
+  const rememberedRef = useRef<boolean>(false);
   const manualDisconnectRef = useRef<boolean>(false);
   const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const pongTimerRef = useRef<number | null>(null);
-  const pendingPinRef = useRef<string | null>(null);
+  const pendingAuthRef = useRef<{
+    pin: string;
+    remember: boolean;
+    deviceName: string;
+  } | null>(null);
   const openSocketRef = useRef<() => void>(() => {});
 
   const clearTimers = useCallback(() => {
@@ -187,127 +265,174 @@ export function useAgentSocket(options?: {
       return;
     }
 
-      wsRef.current = ws;
+    wsRef.current = ws;
 
-      ws.onopen = () => {
-        if (wsRef.current !== ws) {
-          ws.close();
-          return;
+    ws.onopen = () => {
+      if (wsRef.current !== ws) {
+        ws.close();
+        return;
+      }
+      reconnectAttemptRef.current = 0;
+
+      const queuedAuth = pendingAuthRef.current;
+      const storedToken = loadStoredToken();
+      const storedName = loadStoredDeviceName();
+      setDeviceName(storedName);
+      setHasSavedToken(Boolean(storedToken));
+      rememberedRef.current = loadStoredRemembered();
+      setRemembered(rememberedRef.current);
+
+      if (queuedAuth) {
+        pendingAuthRef.current = null;
+        setIsAuthenticating(true);
+        ws.send(
+          JSON.stringify({
+            type: "auth",
+            pin: queuedAuth.pin,
+            remember: queuedAuth.remember,
+            device_name: queuedAuth.deviceName,
+          }),
+        );
+      } else if (storedToken) {
+        setIsAuthenticating(true);
+        ws.send(
+          JSON.stringify({
+            type: "auth",
+            token: storedToken,
+            device_name: storedName,
+          }),
+        );
+      } else {
+        setIsAuthenticating(false);
+        setHasPairedOnce(false);
+        setStatus("needs_pin");
+      }
+    };
+
+    ws.onmessage = (event) => {
+      if (wsRef.current !== ws) {
+        return;
+      }
+
+      let msg: ServerMessage;
+      try {
+        msg = JSON.parse(String(event.data)) as ServerMessage;
+      } catch {
+        return;
+      }
+
+      if (msg.type === "pong") {
+        if (pongTimerRef.current !== null) {
+          window.clearTimeout(pongTimerRef.current);
+          pongTimerRef.current = null;
         }
-        reconnectAttemptRef.current = 0;
+        return;
+      }
 
-        const queuedPin = pendingPinRef.current;
-        const storedToken = loadStoredToken();
+      if (msg.type === "clipboard") {
+        setLaptopClipboard(msg.value);
+        setClipboardUpdatedAt(Date.now());
+        return;
+      }
 
-        if (queuedPin) {
-          pendingPinRef.current = null;
-          setIsAuthenticating(true);
-          ws.send(JSON.stringify({ type: "auth", pin: queuedPin }));
-        } else if (storedToken) {
-          setIsAuthenticating(true);
-          ws.send(JSON.stringify({ type: "auth", token: storedToken }));
+      if (msg.type === "clipboard_result") {
+        setClipboardFeedback({
+          ok: msg.ok,
+          message: msg.ok
+            ? "Sent to laptop clipboard."
+            : msg.message || "Could not update laptop clipboard.",
+          at: Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === "auth_result") {
+        setIsAuthenticating(false);
+        if (msg.ok) {
+          const isRemembered = Boolean(msg.remembered);
+          authenticatedRef.current = true;
+          rememberedRef.current = isRemembered;
+          saveStoredToken(msg.token, isRemembered);
+          if (msg.device_name) {
+            saveStoredDeviceName(msg.device_name);
+            setDeviceName(msg.device_name);
+          }
+          setHasSavedToken(true);
+          setRemembered(isRemembered);
+          setHostname(msg.hostname);
+          setHasPairedOnce(true);
+          setAuthError(null);
+          setAttemptsLeft(null);
+          setRetryAfter(0);
+          setNotice(null);
+          setStatus("connected");
+          startHeartbeat(ws);
         } else {
-          setIsAuthenticating(false);
+          authenticatedRef.current = false;
           setHasPairedOnce(false);
           setStatus("needs_pin");
-        }
-      };
-
-      ws.onmessage = (event) => {
-        if (wsRef.current !== ws) {
-          return;
-        }
-
-        let msg: ServerMessage;
-        try {
-          msg = JSON.parse(String(event.data)) as ServerMessage;
-        } catch {
-          return;
-        }
-
-        if (msg.type === "pong") {
-          if (pongTimerRef.current !== null) {
-            window.clearTimeout(pongTimerRef.current);
-            pongTimerRef.current = null;
-          }
-          return;
-        }
-
-        if (msg.type === "auth_result") {
-          setIsAuthenticating(false);
-          if (msg.ok) {
-            authenticatedRef.current = true;
-            saveStoredToken(msg.token);
-            setHostname(msg.hostname);
-            setHasPairedOnce(true);
+          if (msg.reason === "invalid_token") {
+            clearStoredToken();
+            rememberedRef.current = false;
+            setHasSavedToken(false);
+            setRemembered(false);
             setAuthError(null);
             setAttemptsLeft(null);
-            setRetryAfter(0);
-            setNotice(null);
-            setStatus("connected");
-            startHeartbeat(ws);
+          } else if (msg.reason === "locked") {
+            setAttemptsLeft(0);
+            setRetryAfter(msg.retry_after ?? 60);
+            setAuthError("Too many wrong PINs. Pairing is temporarily locked.");
           } else {
-            authenticatedRef.current = false;
-            setHasPairedOnce(false);
-            setStatus("needs_pin");
-            if (msg.reason === "invalid_token") {
-              clearStoredToken();
-              setAuthError(null);
-              setAttemptsLeft(null);
-            } else if (msg.reason === "locked") {
-              setAttemptsLeft(0);
-              setRetryAfter(msg.retry_after ?? 60);
-              setAuthError("Too many wrong PINs. Pairing is temporarily locked.");
-            } else {
-              setAttemptsLeft(msg.attempts_left ?? null);
-              setAuthError("Incorrect PIN. Check the laptop window and try again.");
-            }
+            setAttemptsLeft(msg.attempts_left ?? null);
+            setAuthError("Incorrect PIN. Check the laptop window and try again.");
           }
-          return;
         }
+        return;
+      }
 
-        if (msg.type === "notice") {
-          if (msg.code === "kicked" || msg.code === "agent_disconnect") {
+      if (msg.type === "notice") {
+        if (msg.code === "kicked" || msg.code === "agent_disconnect") {
+          if (!rememberedRef.current) {
             clearStoredToken();
-            manualDisconnectRef.current = true;
-            authenticatedRef.current = false;
-            setHasPairedOnce(false);
-            setNotice(msg.message);
-            setStatus("disconnected");
-            onConnectionLostRef.current?.();
+            setHasSavedToken(false);
           }
-        }
-      };
-
-      ws.onerror = () => {
-        // onclose handles cleanup and reconnect
-      };
-
-      ws.onclose = (ev) => {
-        if (wsRef.current !== ws) {
-          return;
-        }
-        const wasAuth = authenticatedRef.current;
-        wsRef.current = null;
-        authenticatedRef.current = false;
-        setIsAuthenticating(false);
-        clearTimers();
-
-        if (wasAuth) {
+          manualDisconnectRef.current = true;
+          authenticatedRef.current = false;
+          setHasPairedOnce(false);
+          setNotice(msg.message);
+          setStatus("disconnected");
           onConnectionLostRef.current?.();
         }
+      }
+    };
 
-        if (ev.code === 4001 || ev.code === 4002 || manualDisconnectRef.current) {
-          setHasPairedOnce(false);
-          setStatus("disconnected");
-          return;
-        }
+    ws.onerror = () => {
+      // onclose handles cleanup and reconnect
+    };
 
-        scheduleReconnect();
-      };
-    },
-    [clearTimers, closeCurrentSocket, scheduleReconnect, startHeartbeat],
-  );
+    ws.onclose = (ev) => {
+      if (wsRef.current !== ws) {
+        return;
+      }
+      const wasAuth = authenticatedRef.current;
+      wsRef.current = null;
+      authenticatedRef.current = false;
+      setIsAuthenticating(false);
+      clearTimers();
+
+      if (wasAuth) {
+        onConnectionLostRef.current?.();
+      }
+
+      if (ev.code === 4001 || ev.code === 4002 || manualDisconnectRef.current) {
+        setHasPairedOnce(false);
+        setStatus("disconnected");
+        return;
+      }
+
+      scheduleReconnect();
+    };
+  }, [clearTimers, closeCurrentSocket, scheduleReconnect, startHeartbeat]);
 
   useEffect(() => {
     openSocketRef.current = openSocket;
@@ -325,7 +450,6 @@ export function useAgentSocket(options?: {
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         openSocketRef.current();
       } else if (ws.readyState === WebSocket.OPEN && authenticatedRef.current) {
-        // Probe liveness immediately after phone unlock / app switch
         try {
           ws.send(JSON.stringify({ type: "ping" }));
         } catch {
@@ -373,21 +497,32 @@ export function useAgentSocket(options?: {
   }, [retryAfter]);
 
   const submitPin = useCallback(
-    (pin: string) => {
+    (pin: string, opts?: SubmitPinOptions) => {
       const cleaned = pin.replace(/\D/g, "").slice(0, 6);
       if (cleaned.length !== 6) {
         setAuthError("Enter all 6 digits.");
         return;
       }
+      const remember = opts?.remember ?? true;
+      const chosenName = (opts?.deviceName || loadStoredDeviceName()).trim().slice(0, 48) || "Phone";
+      saveStoredDeviceName(chosenName);
+      setDeviceName(chosenName);
       setAuthError(null);
       setNotice(null);
 
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         setIsAuthenticating(true);
-        ws.send(JSON.stringify({ type: "auth", pin: cleaned }));
+        ws.send(
+          JSON.stringify({
+            type: "auth",
+            pin: cleaned,
+            remember,
+            device_name: chosenName,
+          }),
+        );
       } else {
-        pendingPinRef.current = cleaned;
+        pendingAuthRef.current = { pin: cleaned, remember, deviceName: chosenName };
         setStatus("connecting");
         openSocket();
       }
@@ -410,14 +545,32 @@ export function useAgentSocket(options?: {
 
   const disconnect = useCallback(() => {
     manualDisconnectRef.current = true;
-    clearStoredToken();
+    if (!rememberedRef.current) {
+      clearStoredToken();
+      setHasSavedToken(false);
+    }
     clearTimers();
     closeCurrentSocket();
     setHasPairedOnce(false);
-    setNotice("Disconnected.");
+    setNotice(
+      rememberedRef.current
+        ? "Disconnected. Tap Reconnect to pair again without entering the PIN."
+        : "Disconnected.",
+    );
     setStatus("disconnected");
     onConnectionLostRef.current?.();
   }, [clearTimers, closeCurrentSocket]);
+
+  const forgetSavedSession = useCallback(() => {
+    clearStoredToken();
+    rememberedRef.current = false;
+    setHasSavedToken(false);
+    setRemembered(false);
+    setNotice(null);
+    setAuthError(null);
+    setStatus("connecting");
+    openSocket();
+  }, [openSocket]);
 
   const reconnect = useCallback(() => {
     setNotice(null);
@@ -429,15 +582,22 @@ export function useAgentSocket(options?: {
   return {
     status,
     hasPairedOnce,
+    hasSavedToken,
+    remembered,
+    deviceName,
     hostname,
     authError,
     attemptsLeft,
     retryAfter,
     notice,
     isAuthenticating,
+    laptopClipboard,
+    clipboardUpdatedAt,
+    clipboardFeedback,
     submitPin,
     send,
     disconnect,
+    forgetSavedSession,
     reconnect,
   };
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,9 +13,16 @@ if str(AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(AGENT_DIR))
 
 from auth import AuthManager  # noqa: E402
-from keys import KeyController, MAX_TEXT_LENGTH  # noqa: E402
+from autostart import (  # noqa: E402
+    APP_VALUE_NAME,
+    get_launch_command,
+    is_autostart_enabled,
+    set_autostart_enabled,
+)
+from keys import KeyController, MAX_CLIPBOARD_LENGTH, MAX_TEXT_LENGTH  # noqa: E402
 from main import AgentController, create_app  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from tray import create_tray_icon_image  # noqa: E402
 
 
 class FakeKeyboardBackend:
@@ -51,12 +59,22 @@ class FakeMouseBackend:
         self.events.append(("scroll", (dx, dy)))
 
 
+MEDIA_KEYS = [
+    "volume_up",
+    "volume_down",
+    "volume_mute",
+    "media_play_pause",
+    "media_next",
+    "media_previous",
+]
+
 FAKE_KEY_MAP = {
     name: f"KEY_{name.upper()}"
     for name in [
         "esc", "tab", "enter", "space", "backspace", "delete", "insert",
         "home", "end", "page_up", "page_down", "up", "down", "left", "right",
         "ctrl", "alt", "shift", "win", "print_screen", "caps_lock",
+        *MEDIA_KEYS,
         *(f"f{i}" for i in range(1, 13)),
     ]
 }
@@ -68,17 +86,22 @@ FAKE_BUTTON_MAP = {
 }
 
 
-def make_test_stack(pin: str = "483920"):
+def make_test_stack(pin: str = "483920", storage_path: Path | None = None):
     now = [100.0]
-    auth = AuthManager(pin=pin, clock=lambda: now[0])
+    auth = AuthManager(pin=pin, clock=lambda: now[0], storage_path=storage_path)
     kb_backend = FakeKeyboardBackend()
     mouse_backend = FakeMouseBackend()
     clipboard_values: list[str] = []
+    clipboard_state = {"value": ""}
     locked_calls: list[bool] = []
 
-    def fake_clipboard(text: str) -> bool:
+    def fake_clipboard_set(text: str) -> bool:
         clipboard_values.append(text)
+        clipboard_state["value"] = text
         return True
+
+    def fake_clipboard_get() -> str:
+        return clipboard_state["value"]
 
     def fake_lock() -> bool:
         locked_calls.append(True)
@@ -87,7 +110,8 @@ def make_test_stack(pin: str = "483920"):
     keys = KeyController(
         backend=kb_backend,
         key_map=FAKE_KEY_MAP,
-        clipboard_setter=fake_clipboard,
+        clipboard_setter=fake_clipboard_set,
+        clipboard_getter=fake_clipboard_get,
         workstation_locker=fake_lock,
     )
     mouse = MouseController(backend=mouse_backend, button_map=FAKE_BUTTON_MAP)
@@ -99,6 +123,7 @@ def make_test_stack(pin: str = "483920"):
         "kb": kb_backend,
         "mouse": mouse_backend,
         "clipboard": clipboard_values,
+        "clipboard_state": clipboard_state,
         "locked_calls": locked_calls,
         "controller": controller,
         "app": app,
@@ -185,6 +210,111 @@ def test_keys_allowlist_unicode_fallback_and_lock():
     assert kb.events == []
 
 
+def test_media_keys_and_clipboard_sync_via_websocket():
+    env = make_test_stack(pin="246810")
+    client = TestClient(env["app"])
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "246810"})
+        assert ws.receive_json()["ok"] is True
+
+        # Send all 6 media keys
+        for key in MEDIA_KEYS:
+            ws.send_json({"type": "key", "key": key, "action": "tap"})
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+        for key in MEDIA_KEYS:
+            assert ("press", f"KEY_{key.upper()}") in env["kb"].events
+            assert ("release", f"KEY_{key.upper()}") in env["kb"].events
+
+        # Phone -> Laptop clipboard
+        ws.send_json({"type": "clipboard_set", "value": "Copied from phone ₦999"})
+        res = ws.receive_json()
+        assert res == {"type": "clipboard_result", "ok": True}
+        assert env["clipboard_state"]["value"] == "Copied from phone ₦999"
+
+        # Laptop -> Phone clipboard
+        env["clipboard_state"]["value"] = "Copied on laptop!"
+        ws.send_json({"type": "clipboard_get"})
+        clip_msg = ws.receive_json()
+        assert clip_msg == {"type": "clipboard", "value": "Copied on laptop!"}
+
+        # Oversized clipboard payload is rejected safely
+        ws.send_json({"type": "clipboard_set", "value": "x" * (MAX_CLIPBOARD_LENGTH + 1)})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+
+
+def test_remembered_phones_persist_across_restart_and_forget_all(tmp_path: Path):
+    storage = tmp_path / "paired_devices.json"
+    env1 = make_test_stack(pin="112233", storage_path=storage)
+    client1 = TestClient(env1["app"])
+
+    # Pair Phone A with remember=True
+    with client1.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {
+                "type": "auth",
+                "pin": "112233",
+                "remember": True,
+                "device_name": "Pixel 8",
+            }
+        )
+        auth_res = ws.receive_json()
+        assert auth_res["ok"] is True
+        assert auth_res["remembered"] is True
+        assert auth_res["device_name"] == "Pixel 8"
+        token_a = auth_res["token"]
+
+    # Raw token MUST NOT appear in paired_devices.json (hashed with SHA-256 only)
+    disk_text = storage.read_text(encoding="utf-8")
+    assert token_a not in disk_text
+    parsed = json.loads(disk_text)
+    assert len(parsed["devices"]) == 1
+    assert parsed["devices"][0]["name"] == "Pixel 8"
+
+    # Simulate agent restart with a brand-new PIN
+    env2 = make_test_stack(pin="998877", storage_path=storage)
+    client2 = TestClient(env2["app"])
+
+    # Phone A reconnects using saved token WITHOUT needing the new PIN
+    with client2.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "token": token_a})
+        reauth = ws.receive_json()
+        assert reauth["ok"] is True
+        assert reauth["remembered"] is True
+        assert reauth["device_name"] == "Pixel 8"
+
+    # Pair Phone B as a second remembered device; Phone A stays remembered too
+    with client2.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {
+                "type": "auth",
+                "pin": "998877",
+                "remember": True,
+                "device_name": "iPad",
+            }
+        )
+        res_b = ws.receive_json()
+        assert res_b["ok"] is True
+        token_b = res_b["token"]
+
+    assert len(env2["auth"].paired_devices) == 2
+    assert env2["auth"].verify_token(token_a).ok
+    assert env2["auth"].verify_token(token_b).ok
+
+    # Forget all phones revokes both tokens and clears disk storage
+    removed = env2["auth"].forget_all_devices()
+    assert removed == 2
+    assert not env2["auth"].verify_token(token_a).ok
+    assert not env2["auth"].verify_token(token_b).ok
+
+    env3 = make_test_stack(pin="555555", storage_path=storage)
+    assert env3["auth"].paired_devices == []
+    assert not env3["auth"].verify_token(token_a).ok
+
+
 def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     env = make_test_stack(pin="483920")
     client = TestClient(env["app"])
@@ -193,6 +323,7 @@ def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
+    assert health.json()["version"] == "2.0.0"
 
     with client.websocket_connect("/ws") as ws:
         # Unauthenticated commands must be rejected
@@ -279,5 +410,59 @@ def test_second_phone_kicks_first_and_releases_held_keys():
             assert notice["type"] == "notice"
             assert notice["code"] == "kicked"
 
-            # Old token from phone 1 is now invalid
+            # Old ephemeral token from phone 1 is now invalid
             assert not env["auth"].verify_token(token1).ok
+
+
+def test_autostart_registry_helper_and_tray_icon():
+    class FakeKey:
+        def __init__(self, store: dict[str, str]) -> None:
+            self._store = store
+
+        def __enter__(self) -> FakeKey:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class FakeWinreg:
+        HKEY_CURRENT_USER = 1
+        KEY_READ = 2
+        KEY_SET_VALUE = 4
+        REG_SZ = 1
+
+        def __init__(self) -> None:
+            self.values: dict[str, str] = {}
+
+        def OpenKey(self, root: int, subkey: str, reserved: int, access: int) -> FakeKey:
+            return FakeKey(self.values)
+
+        def QueryValueEx(self, key: FakeKey, name: str) -> tuple[str, int]:
+            if name not in self.values:
+                raise FileNotFoundError(name)
+            return self.values[name], self.REG_SZ
+
+        def SetValueEx(self, key: FakeKey, name: str, reserved: int, typ: int, val: str) -> None:
+            self.values[name] = val
+
+        def DeleteValue(self, key: FakeKey, name: str) -> None:
+            if name not in self.values:
+                raise FileNotFoundError(name)
+            del self.values[name]
+
+    fake_reg = FakeWinreg()
+    assert not is_autostart_enabled(reg_module=fake_reg)
+    assert set_autostart_enabled(True, reg_module=fake_reg) is True
+    assert is_autostart_enabled(reg_module=fake_reg) is True
+    assert "--minimized" in fake_reg.values[APP_VALUE_NAME]
+    assert "--minimized" in get_launch_command(minimized=True)
+
+    assert set_autostart_enabled(False, reg_module=fake_reg) is True
+    assert is_autostart_enabled(reg_module=fake_reg) is False
+
+    # Verify tray icons render cleanly for both waiting and connected states
+    img_wait = create_tray_icon_image(connected=False)
+    img_conn = create_tray_icon_image(connected=True)
+    assert img_wait.size == (64, 64)
+    assert img_conn.size == (64, 64)
+    assert img_wait.tobytes() != img_conn.tobytes()

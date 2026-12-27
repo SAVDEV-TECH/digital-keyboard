@@ -20,6 +20,12 @@ export type SpecialKeyName =
   | "win"
   | "print_screen"
   | "caps_lock"
+  | "volume_up"
+  | "volume_down"
+  | "volume_mute"
+  | "media_play_pause"
+  | "media_next"
+  | "media_previous"
   | "f1"
   | "f2"
   | "f3"
@@ -33,6 +39,48 @@ export type SpecialKeyName =
   | "f11"
   | "f12";
 
+export const SPECIAL_KEY_SET: ReadonlySet<string> = new Set<SpecialKeyName>([
+  "esc",
+  "tab",
+  "enter",
+  "space",
+  "backspace",
+  "delete",
+  "insert",
+  "home",
+  "end",
+  "page_up",
+  "page_down",
+  "up",
+  "down",
+  "left",
+  "right",
+  "ctrl",
+  "alt",
+  "shift",
+  "win",
+  "print_screen",
+  "caps_lock",
+  "volume_up",
+  "volume_down",
+  "volume_mute",
+  "media_play_pause",
+  "media_next",
+  "media_previous",
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+]);
+
 export type ModifierKeyName = "ctrl" | "alt" | "shift" | "win";
 
 export type KeyAction = "tap" | "down" | "up";
@@ -42,7 +90,13 @@ export type MouseButton = "left" | "right" | "middle";
 export type MouseClickAction = "click" | "down" | "up";
 
 export type ClientMessage =
-  | { type: "auth"; pin?: string; token?: string }
+  | {
+      type: "auth";
+      pin?: string;
+      token?: string;
+      remember?: boolean;
+      device_name?: string;
+    }
   | { type: "text"; value: string }
   | { type: "key"; key: string; action?: KeyAction }
   | { type: "shortcut"; keys: string[] }
@@ -50,6 +104,8 @@ export type ClientMessage =
   | { type: "mouse_move"; dx: number; dy: number }
   | { type: "mouse_click"; button: MouseButton; action?: MouseClickAction }
   | { type: "scroll"; dx?: number; dy: number }
+  | { type: "clipboard_set"; value: string }
+  | { type: "clipboard_get" }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -60,6 +116,8 @@ export type ServerMessage =
       ok: true;
       token: string;
       hostname: string;
+      remembered?: boolean;
+      device_name?: string;
     }
   | {
       type: "auth_result";
@@ -69,6 +127,8 @@ export type ServerMessage =
       retry_after?: number;
     }
   | { type: "pong" }
+  | { type: "clipboard"; value: string }
+  | { type: "clipboard_result"; ok: boolean; message?: string }
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";

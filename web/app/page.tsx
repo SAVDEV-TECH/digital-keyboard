@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { KeysTab } from "@/components/KeysTab";
+import { MoreTab } from "@/components/MoreTab";
 import { PinGate } from "@/components/PinGate";
 import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
@@ -10,13 +11,14 @@ import type { ModifierKeyName } from "@/lib/protocol";
 import { useAgentSocket } from "@/lib/socket";
 import { useWakeLock } from "@/lib/useWakeLock";
 
-type TabId = "type" | "keys" | "shortcuts" | "trackpad";
+type TabId = "type" | "keys" | "shortcuts" | "trackpad" | "more";
 
 const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: "type", label: "Type", icon: "⌨" },
   { id: "keys", label: "Keys", icon: "Fn" },
   { id: "shortcuts", label: "Shortcuts", icon: "⌘" },
   { id: "trackpad", label: "Trackpad", icon: "⌖" },
+  { id: "more", label: "More", icon: "⊞" },
 ];
 
 const INITIAL_MODIFIERS: Record<ModifierKeyName, boolean> = {
@@ -75,6 +77,8 @@ export default function HomePage() {
     return (
       <PinGate
         status={socket.status}
+        hasSavedToken={socket.hasSavedToken}
+        defaultDeviceName={socket.deviceName}
         authError={socket.authError}
         attemptsLeft={socket.attemptsLeft}
         retryAfter={socket.retryAfter}
@@ -82,6 +86,7 @@ export default function HomePage() {
         isAuthenticating={socket.isAuthenticating}
         onSubmitPin={socket.submitPin}
         onReconnect={socket.reconnect}
+        onForgetSavedSession={socket.forgetSavedSession}
       />
     );
   }
@@ -101,9 +106,16 @@ export default function HomePage() {
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
           />
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
-              {socket.hostname || "Laptop"}
-            </h1>
+            <div className="flex items-center gap-1.5">
+              <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
+                {socket.hostname || "Laptop"}
+              </h1>
+              {socket.remembered && (
+                <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Saved
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-zinc-400">
               {isConnected ? "Connected" : "Reconnecting..."}
             </p>
@@ -138,12 +150,20 @@ export default function HomePage() {
         )}
         {activeTab === "shortcuts" && <ShortcutsTab send={socket.send} />}
         {activeTab === "trackpad" && <TrackpadTab send={socket.send} />}
+        {activeTab === "more" && (
+          <MoreTab
+            send={socket.send}
+            laptopClipboard={socket.laptopClipboard}
+            clipboardUpdatedAt={socket.clipboardUpdatedAt}
+            clipboardFeedback={socket.clipboardFeedback}
+          />
+        )}
       </main>
 
       {/* Bottom tab bar */}
       <nav
         aria-label="Primary tabs"
-        className="grid shrink-0 grid-cols-4 gap-1 border-t border-zinc-800/80 bg-zinc-950 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        className="grid shrink-0 grid-cols-5 gap-1 border-t border-zinc-800/80 bg-zinc-950 px-1.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -154,7 +174,7 @@ export default function HomePage() {
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-xs font-medium transition-colors active:scale-95 ${
+              className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors active:scale-95 ${
                 isActive
                   ? "bg-zinc-800 text-white"
                   : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
@@ -163,7 +183,7 @@ export default function HomePage() {
               <span aria-hidden="true" className="text-base leading-none">
                 {tab.icon}
               </span>
-              <span>{tab.label}</span>
+              <span className="truncate">{tab.label}</span>
             </button>
           );
         })}
