@@ -19,6 +19,8 @@ hiddenimports = [
     "launcher",
     "monitor",
     "mouse",
+    "notify",
+    "scheduler",
     "screen",
     "system_ctrl",
     "tls",

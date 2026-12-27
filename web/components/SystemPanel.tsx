@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ClientMessage, LaptopStatus, SystemAction } from "@/lib/protocol";
+import type {
+  ClientMessage,
+  LaptopStatus,
+  SystemAction,
+  TimerAction,
+  TimerStatus,
+} from "@/lib/protocol";
 import { triggerHaptic } from "@/lib/settings";
 import type { SystemFeedback } from "@/lib/socket";
 
@@ -9,6 +15,7 @@ interface SystemPanelProps {
   send: (msg: ClientMessage) => boolean;
   systemFeedback: SystemFeedback | null;
   laptopStatus: LaptopStatus | null;
+  timerStatus: TimerStatus | null;
 }
 
 type PendingPowerAction = "sleep" | "restart" | "shutdown" | null;
@@ -19,17 +26,33 @@ const POWER_LABELS: Record<Exclude<PendingPowerAction, null>, string> = {
   shutdown: "Shut down laptop (5s countdown)?",
 };
 
+function formatCountdown(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export function SystemPanel({
   send,
   systemFeedback,
   laptopStatus,
+  timerStatus,
 }: SystemPanelProps) {
   const [pendingPower, setPendingPower] = useState<PendingPowerAction>(null);
+  const [timerAction, setTimerAction] = useState<TimerAction>("sleep");
+  const [toastInput, setToastInput] = useState<string>("");
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  // Periodically refresh live battery/CPU/RAM/window while System panel is visible
+  // Periodically refresh live battery/CPU/RAM/window & timer while System panel is visible
   useEffect(() => {
     const initial = window.setTimeout(() => {
       send({ type: "status_get" });
+      send({ type: "timer_get" });
     }, 0);
     const id = window.setInterval(() => {
       send({ type: "status_get" });
@@ -39,6 +62,24 @@ export function SystemPanel({
       window.clearInterval(id);
     };
   }, [send]);
+
+  // 1-second local countdown tick while a timer is active
+  useEffect(() => {
+    if (!timerStatus?.active) return;
+    const id = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerStatus?.active]);
+
+  const liveRemaining =
+    timerStatus?.active && timerStatus.synced_at
+      ? Math.max(
+          0,
+          timerStatus.remaining_seconds -
+            Math.max(0, Math.floor((nowTick - timerStatus.synced_at) / 1000)),
+        )
+      : (timerStatus?.remaining_seconds ?? 0);
 
   const sendShortcut = (keys: string[]) => {
     triggerHaptic(12);
@@ -59,6 +100,15 @@ export function SystemPanel({
     if (!pendingPower) return;
     sendSystem(pendingPower, undefined, true);
     setPendingPower(null);
+  };
+
+  const handleSendToast = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = toastInput.trim();
+    if (!cleaned) return;
+    triggerHaptic(12);
+    send({ type: "notify_laptop", message: cleaned });
+    setToastInput("");
   };
 
   const brightnessLevel =
@@ -133,6 +183,122 @@ export function SystemPanel({
             <span className="text-zinc-500">Active: </span>
             {laptopStatus.active_window}
           </p>
+        )}
+      </div>
+
+      {/* V6: Find My Laptop Chime & Screen Toast */}
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">
+            Find &amp; Notify Laptop
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(18);
+              send({ type: "find_laptop" });
+            }}
+            className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white active:scale-95 active:bg-sky-500"
+          >
+            🔔 Ring Laptop
+          </button>
+        </div>
+
+        <form onSubmit={handleSendToast} className="flex gap-2">
+          <input
+            type="text"
+            maxLength={240}
+            aria-label="Popup message to send to laptop"
+            placeholder="Send a popup message to laptop screen..."
+            value={toastInput}
+            onChange={(e) => setToastInput(e.target.value)}
+            className="min-w-0 flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!toastInput.trim()}
+            className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-800 px-3 text-xs font-semibold text-white active:scale-95 disabled:opacity-40"
+          >
+            Toast
+          </button>
+        </form>
+      </div>
+
+      {/* V6: Sleep / Shutdown Countdown Timer */}
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">
+            Auto-Sleep / Power Timer
+          </span>
+          {timerStatus?.active && liveRemaining > 0 && (
+            <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
+              {timerStatus.action} in {formatCountdown(liveRemaining)}
+            </span>
+          )}
+        </div>
+
+        {timerStatus?.active && liveRemaining > 0 ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+            <div>
+              <p className="text-xs font-semibold text-emerald-200 capitalize">
+                Scheduled: {timerStatus.action}
+              </p>
+              <p className="font-mono text-lg font-bold text-white">
+                {formatCountdown(liveRemaining)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(14);
+                send({ type: "timer_cancel" });
+              }}
+              className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white active:scale-95 active:bg-red-500"
+            >
+              Cancel Timer
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-950 p-1 text-xs">
+              {(
+                [
+                  { id: "sleep", label: "Sleep" },
+                  { id: "lock", label: "Lock" },
+                  { id: "shutdown", label: "Shut Down" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTimerAction(opt.id)}
+                  className={`h-8 rounded-lg font-semibold ${
+                    timerAction === opt.id
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {[15, 30, 60, 90].map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(12);
+                    send({ type: "timer_set", action: timerAction, minutes: mins });
+                  }}
+                  className="h-10 rounded-xl border border-zinc-800 bg-zinc-950 font-mono text-xs font-semibold text-zinc-200 active:scale-95 active:bg-zinc-800"
+                >
+                  {mins}m
+                </button>
+              ))}
+            </div>
+          </>
         )}
       </div>
 

@@ -7,6 +7,7 @@ import type {
   LaptopStatus,
   ServerMessage,
   SystemAction,
+  TimerStatus,
 } from "./protocol";
 
 const TOKEN_STORAGE_KEY = "digital_keyboard_session_token";
@@ -58,6 +59,7 @@ export interface AgentSocketState {
   remembered: boolean;
   deviceName: string;
   hostname: string;
+  latencyMs: number | null;
   authError: string | null;
   attemptsLeft: number | null;
   retryAfter: number;
@@ -70,6 +72,7 @@ export interface AgentSocketState {
   launchFeedback: LaunchFeedback | null;
   laptopStatus: LaptopStatus | null;
   audioStatus: AudioStatus | null;
+  timerStatus: TimerStatus | null;
   submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
@@ -181,6 +184,7 @@ export function useAgentSocket(options?: {
   const [remembered, setRemembered] = useState<boolean>(false);
   const [deviceName, setDeviceName] = useState<string>("Phone");
   const [hostname, setHostname] = useState<string>("");
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
   const [retryAfter, setRetryAfter] = useState<number>(0);
@@ -194,6 +198,7 @@ export function useAgentSocket(options?: {
   const [launchFeedback, setLaunchFeedback] = useState<LaunchFeedback | null>(null);
   const [laptopStatus, setLaptopStatus] = useState<LaptopStatus | null>(null);
   const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
+  const [timerStatus, setTimerStatus] = useState<TimerStatus | null>(null);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -208,6 +213,7 @@ export function useAgentSocket(options?: {
   const reconnectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const pongTimerRef = useRef<number | null>(null);
+  const lastPingSentAtRef = useRef<number | null>(null);
   const pendingAuthRef = useRef<{
     pin: string;
     remember: boolean;
@@ -230,29 +236,38 @@ export function useAgentSocket(options?: {
     }
   }, []);
 
-  const startHeartbeat = useCallback((ws: WebSocket) => {
-    if (pingTimerRef.current !== null) {
-      window.clearInterval(pingTimerRef.current);
+  const sendPingNow = useCallback((ws: WebSocket) => {
+    if (ws.readyState !== WebSocket.OPEN || !authenticatedRef.current) {
+      return;
     }
-    pingTimerRef.current = window.setInterval(() => {
-      if (ws.readyState !== WebSocket.OPEN || !authenticatedRef.current) {
-        return;
+    try {
+      lastPingSentAtRef.current = performance.now();
+      ws.send(JSON.stringify({ type: "ping" }));
+    } catch {
+      return;
+    }
+    if (pongTimerRef.current !== null) {
+      window.clearTimeout(pongTimerRef.current);
+    }
+    pongTimerRef.current = window.setTimeout(() => {
+      if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+        ws.close(4000, "Ping timeout");
       }
-      try {
-        ws.send(JSON.stringify({ type: "ping" }));
-      } catch {
-        return;
-      }
-      if (pongTimerRef.current !== null) {
-        window.clearTimeout(pongTimerRef.current);
-      }
-      pongTimerRef.current = window.setTimeout(() => {
-        if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
-          ws.close(4000, "Ping timeout");
-        }
-      }, PONG_TIMEOUT_MS);
-    }, PING_INTERVAL_MS);
+    }, PONG_TIMEOUT_MS);
   }, []);
+
+  const startHeartbeat = useCallback(
+    (ws: WebSocket) => {
+      if (pingTimerRef.current !== null) {
+        window.clearInterval(pingTimerRef.current);
+      }
+      sendPingNow(ws);
+      pingTimerRef.current = window.setInterval(() => {
+        sendPingNow(ws);
+      }, PING_INTERVAL_MS);
+    },
+    [sendPingNow],
+  );
 
   const closeCurrentSocket = useCallback(() => {
     const existing = wsRef.current;
@@ -373,6 +388,14 @@ export function useAgentSocket(options?: {
           window.clearTimeout(pongTimerRef.current);
           pongTimerRef.current = null;
         }
+        if (lastPingSentAtRef.current !== null) {
+          const rtt = Math.max(
+            1,
+            Math.round(performance.now() - lastPingSentAtRef.current),
+          );
+          setLatencyMs(rtt);
+          lastPingSentAtRef.current = null;
+        }
         return;
       }
 
@@ -436,6 +459,17 @@ export function useAgentSocket(options?: {
         return;
       }
 
+      if (msg.type === "timer_status") {
+        setTimerStatus({
+          active: msg.active,
+          action: msg.action,
+          remaining_seconds: msg.remaining_seconds,
+          message: msg.message,
+          synced_at: Date.now(),
+        });
+        return;
+      }
+
       if (msg.type === "auth_result") {
         setIsAuthenticating(false);
         if (msg.ok) {
@@ -458,15 +492,16 @@ export function useAgentSocket(options?: {
           setNotice(null);
           setStatus("connected");
           startHeartbeat(ws);
-          // Fetch initial laptop battery/RAM/CPU status immediately after auth
           try {
             ws.send(JSON.stringify({ type: "status_get" }));
+            ws.send(JSON.stringify({ type: "timer_get" }));
           } catch {
-            // Ignore initial status request failure
+            // Ignore initial query failure
           }
         } else {
           authenticatedRef.current = false;
           setSessionToken(null);
+          setLatencyMs(null);
           setHasPairedOnce(false);
           setStatus("needs_pin");
           if (msg.reason === "invalid_token") {
@@ -497,6 +532,7 @@ export function useAgentSocket(options?: {
           manualDisconnectRef.current = true;
           authenticatedRef.current = false;
           setSessionToken(null);
+          setLatencyMs(null);
           setHasPairedOnce(false);
           setNotice(msg.message);
           setStatus("disconnected");
@@ -517,6 +553,7 @@ export function useAgentSocket(options?: {
       wsRef.current = null;
       authenticatedRef.current = false;
       setIsAuthenticating(false);
+      setLatencyMs(null);
       clearTimers();
 
       if (wasAuth) {
@@ -537,7 +574,6 @@ export function useAgentSocket(options?: {
     openSocketRef.current = openSocket;
   }, [openSocket]);
 
-  // Initial mount + visibility/online reconnection (prevents duplicate sockets)
   useEffect(() => {
     openSocket();
 
@@ -549,11 +585,7 @@ export function useAgentSocket(options?: {
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         openSocketRef.current();
       } else if (ws.readyState === WebSocket.OPEN && authenticatedRef.current) {
-        try {
-          ws.send(JSON.stringify({ type: "ping" }));
-        } catch {
-          openSocketRef.current();
-        }
+        sendPingNow(ws);
       }
     };
 
@@ -576,9 +608,8 @@ export function useAgentSocket(options?: {
       clearTimers();
       closeCurrentSocket();
     };
-  }, [clearTimers, closeCurrentSocket, openSocket]);
+  }, [clearTimers, closeCurrentSocket, openSocket, sendPingNow]);
 
-  // Tick down PIN lockout timer
   useEffect(() => {
     if (retryAfter <= 0) {
       return;
@@ -651,6 +682,7 @@ export function useAgentSocket(options?: {
     clearTimers();
     closeCurrentSocket();
     setSessionToken(null);
+    setLatencyMs(null);
     setHasPairedOnce(false);
     setNotice(
       rememberedRef.current
@@ -665,6 +697,7 @@ export function useAgentSocket(options?: {
     clearStoredToken();
     rememberedRef.current = false;
     setSessionToken(null);
+    setLatencyMs(null);
     setHasSavedToken(false);
     setRemembered(false);
     setNotice(null);
@@ -689,6 +722,7 @@ export function useAgentSocket(options?: {
     remembered,
     deviceName,
     hostname,
+    latencyMs,
     authError,
     attemptsLeft,
     retryAfter,
@@ -701,6 +735,7 @@ export function useAgentSocket(options?: {
     launchFeedback,
     laptopStatus,
     audioStatus,
+    timerStatus,
     submitPin,
     send,
     disconnect,

@@ -1,23 +1,119 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import type { ClientMessage } from "./protocol";
 
 export type ThemeMode = "dark" | "amoled" | "light";
+
+export type QuickActionId =
+  | "play_pause"
+  | "mute"
+  | "screenshot"
+  | "next_slide"
+  | "copy"
+  | "paste"
+  | "find_laptop"
+  | "lock"
+  | "snap_left"
+  | "snap_right";
+
+export interface QuickActionDef {
+  id: QuickActionId;
+  label: string;
+  shortLabel: string;
+  message: ClientMessage;
+}
+
+export const QUICK_ACTION_CATALOG: QuickActionDef[] = [
+  {
+    id: "play_pause",
+    label: "Play / Pause",
+    shortLabel: "⏯ Play",
+    message: { type: "key", key: "media_play_pause", action: "tap" },
+  },
+  {
+    id: "mute",
+    label: "Mute Audio",
+    shortLabel: "🔇 Mute",
+    message: { type: "key", key: "volume_mute", action: "tap" },
+  },
+  {
+    id: "screenshot",
+    label: "Screenshot Snip",
+    shortLabel: "✂ Snip",
+    message: { type: "shortcut", keys: ["win", "shift", "s"] },
+  },
+  {
+    id: "next_slide",
+    label: "Next Slide",
+    shortLabel: "→ Slide",
+    message: { type: "key", key: "right", action: "tap" },
+  },
+  {
+    id: "copy",
+    label: "Copy (Ctrl+C)",
+    shortLabel: "Copy",
+    message: { type: "shortcut", keys: ["ctrl", "c"] },
+  },
+  {
+    id: "paste",
+    label: "Paste (Ctrl+V)",
+    shortLabel: "Paste",
+    message: { type: "shortcut", keys: ["ctrl", "v"] },
+  },
+  {
+    id: "find_laptop",
+    label: "Ring Laptop",
+    shortLabel: "🔔 Ring",
+    message: { type: "find_laptop" },
+  },
+  {
+    id: "lock",
+    label: "Lock Screen",
+    shortLabel: "🔒 Lock",
+    message: { type: "system", action: "lock" },
+  },
+  {
+    id: "snap_left",
+    label: "Snap Left",
+    shortLabel: "◧ Left",
+    message: { type: "shortcut", keys: ["win", "left"] },
+  },
+  {
+    id: "snap_right",
+    label: "Snap Right",
+    shortLabel: "◨ Right",
+    message: { type: "shortcut", keys: ["win", "right"] },
+  },
+];
+
+const QUICK_ACTION_IDS = new Set<string>(QUICK_ACTION_CATALOG.map((a) => a.id));
 
 export interface AppSettings {
   theme: ThemeMode;
   haptics: boolean;
   naturalScroll: boolean;
   tapToClick: boolean;
+  showQuickBar: boolean;
+  quickBar: QuickActionId[];
 }
 
 export const SETTINGS_STORAGE_KEY = "digital_keyboard_settings_v1";
+
+export const DEFAULT_QUICK_BAR: QuickActionId[] = [
+  "play_pause",
+  "mute",
+  "screenshot",
+  "next_slide",
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   haptics: true,
   naturalScroll: true,
   tapToClick: true,
+  showQuickBar: true,
+  quickBar: DEFAULT_QUICK_BAR,
 };
 
 let cachedRaw: string | null = null;
@@ -35,6 +131,18 @@ function parseSettings(raw: string | null): AppSettings {
       parsed.theme === "amoled" || parsed.theme === "light" || parsed.theme === "dark"
         ? parsed.theme
         : "dark";
+
+    let quickBar: QuickActionId[] = DEFAULT_QUICK_BAR;
+    if (Array.isArray(parsed.quickBar)) {
+      const valid: QuickActionId[] = (parsed.quickBar as unknown[]).filter(
+        (id: unknown): id is QuickActionId =>
+          typeof id === "string" && QUICK_ACTION_IDS.has(id),
+      );
+      if (valid.length > 0) {
+        quickBar = Array.from(new Set<QuickActionId>(valid)).slice(0, 4);
+      }
+    }
+
     return {
       theme,
       haptics: typeof parsed.haptics === "boolean" ? parsed.haptics : true,
@@ -42,6 +150,9 @@ function parseSettings(raw: string | null): AppSettings {
         typeof parsed.naturalScroll === "boolean" ? parsed.naturalScroll : true,
       tapToClick:
         typeof parsed.tapToClick === "boolean" ? parsed.tapToClick : true,
+      showQuickBar:
+        typeof parsed.showQuickBar === "boolean" ? parsed.showQuickBar : true,
+      quickBar,
     };
   } catch {
     return DEFAULT_SETTINGS;

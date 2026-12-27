@@ -35,6 +35,8 @@ from keys import KeyController  # noqa: E402
 from launcher import AppLauncher  # noqa: E402
 from monitor import SystemMonitor  # noqa: E402
 from mouse import MouseController  # noqa: E402
+from notify import Notifier  # noqa: E402
+from scheduler import PowerScheduler  # noqa: E402
 from screen import ScreenCapturer  # noqa: E402
 from system_ctrl import SystemController  # noqa: E402
 from tls import LocalTlsCert, ensure_local_tls_cert  # noqa: E402
@@ -42,7 +44,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "5.0.0"
+AGENT_VERSION = "6.0.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -141,6 +143,8 @@ class AgentController:
         monitor: SystemMonitor | None = None,
         audio: AudioController | None = None,
         updates: UpdateChecker | None = None,
+        scheduler: PowerScheduler | None = None,
+        notifier: Notifier | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
         self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
@@ -153,6 +157,13 @@ class AgentController:
         self.monitor = monitor or SystemMonitor()
         self.audio = audio or AudioController()
         self.updates = updates or UpdateChecker(current_version=AGENT_VERSION)
+        self.notifier = notifier or Notifier()
+        self.scheduler = scheduler or PowerScheduler(
+            executor=self._execute_scheduled_power_action,
+            on_fired=lambda action: self.emit_ui(
+                UIEvent(kind="notice", message=f"Scheduled {action} timer triggered.")
+            ),
+        )
         self._on_ui_event = on_ui_event
         self._active_ws: WebSocket | None = None
         self._active_ip: str = ""
@@ -182,6 +193,10 @@ class AgentController:
         """Ensure no keyboard modifiers or mouse buttons remain stuck."""
         self.keys.release_all()
         self.mouse.release_all()
+
+    def _execute_scheduled_power_action(self, action: str) -> None:
+        self.release_all_inputs()
+        self.system.execute(action, confirm=True)
 
     @property
     def active_client_ip(self) -> str:
@@ -497,6 +512,57 @@ class AgentController:
                     "action": "privacy_shield",
                     "ok": True,
                     "message": "Privacy Shield active: muted audio & minimized all windows.",
+                }
+
+            if msg_type == "timer_set":
+                action = payload.get("action")
+                if not isinstance(action, str):
+                    raise ValueError("timer_set.action must be a string")
+                seconds = payload.get("seconds")
+                minutes = payload.get("minutes")
+                if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
+                    delay_s = seconds
+                elif isinstance(minutes, (int, float)) and not isinstance(minutes, bool):
+                    delay_s = minutes * 60
+                else:
+                    raise ValueError("timer_set requires minutes or seconds")
+                res = self.scheduler.schedule(action, delay_s)
+                self.emit_ui(UIEvent(kind="notice", message=res["message"]))
+                return res
+
+            if msg_type == "timer_cancel":
+                res = self.scheduler.cancel()
+                self.emit_ui(UIEvent(kind="notice", message=res["message"]))
+                return res
+
+            if msg_type == "timer_get":
+                return self.scheduler.status()
+
+            if msg_type == "find_laptop":
+                ok, message = self.notifier.ring_chime()
+                self.emit_ui(UIEvent(kind="notice", message="Find My Laptop ping received!"))
+                return {
+                    "type": "system_result",
+                    "action": "find_laptop",
+                    "ok": ok,
+                    "message": message,
+                }
+
+            if msg_type == "notify_laptop":
+                message_text = payload.get("message")
+                title_text = payload.get("title", "Phone Message")
+                if not isinstance(message_text, str):
+                    raise ValueError("notify_laptop.message must be a string")
+                ok, reply_msg = self.notifier.send_toast(
+                    message_text,
+                    title=title_text if isinstance(title_text, str) else "Phone Message",
+                )
+                self.emit_ui(UIEvent(kind="notice", message=f"Phone: {message_text.strip()[:120]}"))
+                return {
+                    "type": "system_result",
+                    "action": "notify_laptop",
+                    "ok": ok,
+                    "message": reply_msg,
                 }
 
             return {"type": "error", "message": f"Unknown message type: {msg_type!r}"}
@@ -1157,6 +1223,7 @@ def run_with_gui(
                 fut.result(timeout=1.0)
             except Exception:
                 pass
+        agent.scheduler.cancel()
         agent.release_all_inputs()
         for srv in servers:
             srv.should_exit = True
@@ -1187,6 +1254,8 @@ def run_with_gui(
     )
     tray_started = tray.start()
     tray_holder["tray"] = tray
+    if tray_started:
+        agent.notifier.set_toast_handler(tray.notify)
 
     window = AgentWindow(
         url=http_url,
@@ -1223,6 +1292,7 @@ def run_with_gui(
         window.run()
     finally:
         tray.stop()
+        agent.scheduler.cancel()
         agent.release_all_inputs()
         for srv in servers:
             srv.should_exit = True
@@ -1317,4 +1387,5 @@ if __name__ == "__main__":
         try:
             asyncio.run(_serve_all(servers))
         finally:
+            controller.scheduler.cancel()
             controller.release_all_inputs()

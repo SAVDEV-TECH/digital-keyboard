@@ -11,7 +11,12 @@ import { PresentationPanel } from "@/components/PresentationPanel";
 import { ScreenPanel } from "@/components/ScreenPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
-import type { AudioStatus, ClientMessage, LaptopStatus } from "@/lib/protocol";
+import type {
+  AudioStatus,
+  ClientMessage,
+  LaptopStatus,
+  TimerStatus,
+} from "@/lib/protocol";
 import type { AppSettings } from "@/lib/settings";
 import type {
   ClipboardSyncFeedback,
@@ -36,6 +41,7 @@ interface MoreTabProps {
   sessionToken: string | null;
   hostname: string;
   deviceName: string;
+  latencyMs: number | null;
   isEncrypted: boolean;
   remembered: boolean;
   laptopClipboard: string | null;
@@ -45,6 +51,7 @@ interface MoreTabProps {
   launchFeedback: LaunchFeedback | null;
   laptopStatus: LaptopStatus | null;
   audioStatus: AudioStatus | null;
+  timerStatus: TimerStatus | null;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onForgetSavedSession: () => void;
@@ -68,6 +75,7 @@ export function MoreTab({
   sessionToken,
   hostname,
   deviceName,
+  latencyMs,
   isEncrypted,
   remembered,
   laptopClipboard,
@@ -77,6 +85,7 @@ export function MoreTab({
   launchFeedback,
   laptopStatus,
   audioStatus,
+  timerStatus,
   settings,
   onUpdateSettings,
   onForgetSavedSession,
@@ -138,6 +147,7 @@ export function MoreTab({
           send={send}
           systemFeedback={systemFeedback}
           laptopStatus={laptopStatus}
+          timerStatus={timerStatus}
         />
       )}
       {section === "settings" && (
@@ -147,6 +157,7 @@ export function MoreTab({
           sessionToken={sessionToken}
           hostname={hostname}
           deviceName={deviceName}
+          latencyMs={latencyMs}
           isEncrypted={isEncrypted}
           remembered={remembered}
           onForgetSavedSession={onForgetSavedSession}

@@ -202,6 +202,16 @@ class TrayController:
             except Exception:
                 pass
 
+    def notify(self, title: str, message: str) -> bool:
+        """Display a native Windows system tray balloon/toast notification."""
+        if self._icon is not None and self._running:
+            try:
+                self._icon.notify(message, title)
+                return True
+            except Exception:
+                return False
+        return False
+
     def stop(self) -> None:
         self._running = False
         if self._icon is not None:

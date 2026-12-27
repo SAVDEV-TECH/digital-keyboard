@@ -8,7 +8,11 @@ import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
 import { TypeTab } from "@/components/TypeTab";
 import type { ModifierKeyName } from "@/lib/protocol";
-import { triggerHaptic, useAppSettings } from "@/lib/settings";
+import {
+  QUICK_ACTION_CATALOG,
+  triggerHaptic,
+  useAppSettings,
+} from "@/lib/settings";
 import { useAgentSocket } from "@/lib/socket";
 import { useWakeLock } from "@/lib/useWakeLock";
 
@@ -28,6 +32,8 @@ const INITIAL_MODIFIERS: Record<ModifierKeyName, boolean> = {
   shift: false,
   win: false,
 };
+
+const QUICK_ACTION_MAP = new Map(QUICK_ACTION_CATALOG.map((a) => [a.id, a]));
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("type");
@@ -104,6 +110,9 @@ export default function HomePage() {
 
   const batteryPct = socket.laptopStatus?.battery_percent ?? null;
   const batteryCharging = socket.laptopStatus?.charging ?? false;
+  const pinnedActions = settings.quickBar
+    .map((id) => QUICK_ACTION_MAP.get(id))
+    .filter((a): a is NonNullable<typeof a> => Boolean(a));
 
   return (
     <div
@@ -111,7 +120,7 @@ export default function HomePage() {
       className="mx-auto flex h-dvh w-full max-w-lg flex-col overflow-hidden bg-zinc-950 text-zinc-100"
     >
       {/* Top status bar */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2.5">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-label={isConnected ? "Connected" : "Reconnecting"}
@@ -146,7 +155,11 @@ export default function HomePage() {
               )}
             </div>
             <p className="text-[11px] text-zinc-400">
-              {isConnected ? "Connected" : "Reconnecting..."}
+              {isConnected
+                ? socket.latencyMs !== null
+                  ? `Connected · ${socket.latencyMs}ms`
+                  : "Connected"
+                : "Reconnecting..."}
             </p>
           </div>
         </div>
@@ -174,6 +187,28 @@ export default function HomePage() {
           </button>
         </div>
       </header>
+
+      {/* V6: Customizable Quick-Action Bar */}
+      {settings.showQuickBar && pinnedActions.length > 0 && (
+        <div
+          aria-label="Quick actions bar"
+          className="grid shrink-0 grid-cols-4 gap-1.5 border-b border-zinc-800/80 bg-zinc-950 px-3 py-1.5"
+        >
+          {pinnedActions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              onClick={() => {
+                triggerHaptic(12);
+                socket.send(action.message);
+              }}
+              className="flex h-8 items-center justify-center truncate rounded-lg border border-zinc-800 bg-zinc-900 px-1 text-[11px] font-semibold text-zinc-200 active:scale-95 active:bg-zinc-800"
+            >
+              {action.shortLabel}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Active tab content */}
       <main className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -206,6 +241,7 @@ export default function HomePage() {
             sessionToken={socket.sessionToken}
             hostname={socket.hostname}
             deviceName={socket.deviceName}
+            latencyMs={socket.latencyMs}
             isEncrypted={socket.isEncrypted}
             remembered={socket.remembered}
             laptopClipboard={socket.laptopClipboard}
@@ -215,6 +251,7 @@ export default function HomePage() {
             launchFeedback={socket.launchFeedback}
             laptopStatus={socket.laptopStatus}
             audioStatus={socket.audioStatus}
+            timerStatus={socket.timerStatus}
             settings={settings}
             onUpdateSettings={updateSettings}
             onForgetSavedSession={socket.forgetSavedSession}

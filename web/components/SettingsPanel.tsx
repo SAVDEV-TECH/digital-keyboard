@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  QUICK_ACTION_CATALOG,
   triggerHaptic,
   type AppSettings,
+  type QuickActionId,
   type ThemeMode,
 } from "@/lib/settings";
 import { getAgentHttpBaseUrl } from "@/lib/socket";
@@ -14,6 +16,7 @@ interface SettingsPanelProps {
   sessionToken: string | null;
   hostname: string;
   deviceName: string;
+  latencyMs: number | null;
   isEncrypted: boolean;
   remembered: boolean;
   onForgetSavedSession: () => void;
@@ -39,6 +42,7 @@ export function SettingsPanel({
   sessionToken,
   hostname,
   deviceName,
+  latencyMs,
   isEncrypted,
   remembered,
   onForgetSavedSession,
@@ -60,6 +64,22 @@ export function SettingsPanel({
     message: string;
   } | null>(null);
 
+  const toggleQuickAction = (actionId: QuickActionId) => {
+    triggerHaptic(8);
+    const exists = settings.quickBar.includes(actionId);
+    if (exists) {
+      if (settings.quickBar.length <= 1) return;
+      onUpdateSettings({
+        quickBar: settings.quickBar.filter((id) => id !== actionId),
+      });
+    } else if (settings.quickBar.length < 4) {
+      onUpdateSettings({ quickBar: [...settings.quickBar, actionId] });
+    } else {
+      // Replace oldest pinned item when 4 are already selected
+      onUpdateSettings({ quickBar: [...settings.quickBar.slice(1), actionId] });
+    }
+  };
+
   const handleCheckUpdates = async () => {
     if (!sessionToken || checkingUpdate) return;
     triggerHaptic(10);
@@ -77,7 +97,7 @@ export function SettingsPanel({
     } catch {
       setUpdateResult({
         ok: false,
-        current_version: "5.0.0",
+        current_version: "6.0.0",
         latest_version: null,
         update_available: false,
         release_url: "https://github.com/SAVDEV-TECH/digital-keyboard/releases",
@@ -124,14 +144,17 @@ export function SettingsPanel({
     triggerHaptic(10);
     try {
       const base = getAgentHttpBaseUrl();
-      const resp = await fetch(`${base}/api/devices/${encodeURIComponent(deviceId)}/rename`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          "Content-Type": "application/json",
+      const resp = await fetch(
+        `${base}/api/devices/${encodeURIComponent(deviceId)}/rename`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: trimmed }),
         },
-        body: JSON.stringify({ name: trimmed }),
-      });
+      );
       if (resp.ok) {
         const isSelf = devices.some((d) => d.id === deviceId && d.is_current);
         if (isSelf) {
@@ -157,10 +180,13 @@ export function SettingsPanel({
     triggerHaptic(16);
     try {
       const base = getAgentHttpBaseUrl();
-      const resp = await fetch(`${base}/api/devices/${encodeURIComponent(dev.id)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${sessionToken}` },
-      });
+      const resp = await fetch(
+        `${base}/api/devices/${encodeURIComponent(dev.id)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${sessionToken}` },
+        },
+      );
       if (resp.ok) {
         setDeviceNotice(`Removed "${dev.name}" from remembered phones.`);
         if (!dev.is_current) {
@@ -209,6 +235,52 @@ export function SettingsPanel({
             );
           })}
         </div>
+      </div>
+
+      {/* V6: Customizable Quick-Action Bar */}
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+        <label className="flex cursor-pointer items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-zinc-300 uppercase">
+              Quick-Action Home Bar ({settings.quickBar.length}/4)
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              Pin up to 4 favorite actions below the top header
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.showQuickBar}
+            onChange={(e) =>
+              onUpdateSettings({ showQuickBar: e.target.checked })
+            }
+            className="h-5 w-5 accent-emerald-500"
+          />
+        </label>
+
+        {settings.showQuickBar && (
+          <div className="grid grid-cols-2 gap-1.5">
+            {QUICK_ACTION_CATALOG.map((action) => {
+              const pinned = settings.quickBar.includes(action.id);
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  aria-pressed={pinned}
+                  onClick={() => toggleQuickAction(action.id)}
+                  className={`h-9 rounded-xl border px-2.5 text-left text-xs font-medium transition-colors ${
+                    pinned
+                      ? "border-emerald-500/60 bg-emerald-600/20 text-emerald-200"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-400"
+                  }`}
+                >
+                  {pinned ? "✓ " : ""}
+                  {action.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Input & Trackpad Preferences */}
@@ -287,9 +359,7 @@ export function SettingsPanel({
         )}
 
         {devices.length === 0 ? (
-          <p className="text-zinc-500">
-            No phones saved on this laptop yet.
-          </p>
+          <p className="text-zinc-500">No phones saved on this laptop yet.</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {devices.map((dev) => (
@@ -361,10 +431,10 @@ export function SettingsPanel({
         )}
       </div>
 
-      {/* Connection & Security Info */}
+      {/* Connection Diagnostics & Security */}
       <div className="flex flex-col gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 text-xs">
         <span className="font-semibold tracking-wide text-zinc-400 uppercase">
-          Connection Info
+          Connection Diagnostics
         </span>
         <div className="flex items-center justify-between py-0.5">
           <span className="text-zinc-400">Laptop</span>
@@ -376,6 +446,12 @@ export function SettingsPanel({
           <span className="text-zinc-400">This Phone</span>
           <span className="font-semibold text-zinc-100">
             {localDeviceName ?? deviceName}
+          </span>
+        </div>
+        <div className="flex items-center justify-between py-0.5">
+          <span className="text-zinc-400">Wi-Fi Latency</span>
+          <span className="font-mono font-semibold text-emerald-400">
+            {latencyMs !== null ? `${latencyMs} ms` : "Measuring…"}
           </span>
         </div>
         <div className="flex items-center justify-between py-0.5">

@@ -870,3 +870,55 @@ def test_v5_exact_audio_slider_and_update_checker():
         assert body["update_available"] is True
         assert body["latest_version"] == "9.9.9"
         assert body["download_url"].endswith("DigitalKeyboard.exe")
+
+
+def test_v6_power_scheduler_and_find_notify_laptop():
+    from notify import Notifier
+
+    chime_calls: list[bool] = []
+    toast_calls: list[tuple[str, str]] = []
+    env = make_test_stack(pin="606060")
+    env["controller"].notifier = Notifier(
+        chime_fn=lambda: (chime_calls.append(True) or True),
+        toast_fn=lambda title, msg: (toast_calls.append((title, msg)) or True),
+    )
+    client = TestClient(env["app"])
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "606060"})
+        assert ws.receive_json()["ok"] is True
+
+        # Schedule a 15-minute sleep timer
+        ws.send_json({"type": "timer_set", "action": "sleep", "minutes": 15})
+        t_set = ws.receive_json()
+        assert t_set["type"] == "timer_status"
+        assert t_set["active"] is True
+        assert t_set["action"] == "sleep"
+        assert t_set["remaining_seconds"] == 900
+
+        # Query timer status
+        ws.send_json({"type": "timer_get"})
+        t_get = ws.receive_json()
+        assert t_get["active"] is True and t_get["remaining_seconds"] > 890
+
+        # Reject invalid timer action or out-of-range duration
+        ws.send_json({"type": "timer_set", "action": "format_c", "minutes": 10})
+        assert ws.receive_json()["type"] == "error"
+
+        # Cancel active timer
+        ws.send_json({"type": "timer_cancel"})
+        t_cancel = ws.receive_json()
+        assert t_cancel["active"] is False and t_cancel["remaining_seconds"] == 0
+
+        # Find My Laptop rings chime + sends toast
+        ws.send_json({"type": "find_laptop"})
+        f_res = ws.receive_json()
+        assert f_res["type"] == "system_result" and f_res["action"] == "find_laptop" and f_res["ok"] is True
+        assert chime_calls == [True]
+        assert any(title == "Find My Laptop" for title, _ in toast_calls)
+
+        # Custom popup notification to laptop
+        ws.send_json({"type": "notify_laptop", "title": "Reminder", "message": "Dinner is ready!"})
+        n_res = ws.receive_json()
+        assert n_res["type"] == "system_result" and n_res["action"] == "notify_laptop" and n_res["ok"] is True
+        assert ("Reminder", "Dinner is ready!") in toast_calls

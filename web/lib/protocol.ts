@@ -105,7 +105,11 @@ export type SystemAction =
   | "brightness_up"
   | "brightness_down"
   | "brightness_set"
-  | "privacy_shield";
+  | "privacy_shield"
+  | "find_laptop"
+  | "notify_laptop";
+
+export type TimerAction = "sleep" | "lock" | "restart" | "shutdown";
 
 export type PrivacyShieldMode = "hide_mute" | "lock_mute";
 
@@ -124,6 +128,14 @@ export interface AudioStatus {
   volume: number | null;
   muted: boolean | null;
   message: string;
+}
+
+export interface TimerStatus {
+  active: boolean;
+  action: TimerAction | null;
+  remaining_seconds: number;
+  message: string;
+  synced_at?: number;
 }
 
 export type ClientMessage =
@@ -158,6 +170,11 @@ export type ClientMessage =
   | { type: "audio_get" }
   | { type: "audio_set"; volume: number }
   | { type: "audio_mute"; muted: boolean }
+  | { type: "timer_set"; action: TimerAction; minutes?: number; seconds?: number }
+  | { type: "timer_cancel" }
+  | { type: "timer_get" }
+  | { type: "find_laptop" }
+  | { type: "notify_laptop"; message: string; title?: string }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -191,6 +208,7 @@ export type ServerMessage =
   | { type: "launch_result"; ok: boolean; message: string }
   | ({ type: "laptop_status" } & LaptopStatus)
   | ({ type: "audio_status" } & AudioStatus)
+  | ({ type: "timer_status" } & TimerStatus)
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";
