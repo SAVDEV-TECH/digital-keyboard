@@ -43,6 +43,7 @@ interface MoreTabProps {
   send: (msg: ClientMessage) => boolean;
   sessionToken: string | null;
   hostname: string;
+  agentVersion: string | null;
   deviceName: string;
   latencyMs: number | null;
   isEncrypted: boolean;
@@ -81,6 +82,7 @@ export function MoreTab({
   send,
   sessionToken,
   hostname,
+  agentVersion,
   deviceName,
   latencyMs,
   isEncrypted,
@@ -175,6 +177,7 @@ export function MoreTab({
           onUpdateSettings={onUpdateSettings}
           sessionToken={sessionToken}
           hostname={hostname}
+          agentVersion={agentVersion}
           deviceName={deviceName}
           latencyMs={latencyMs}
           isEncrypted={isEncrypted}

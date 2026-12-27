@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { WEB_APP_SHORT_VERSION } from "@/lib/protocol";
 import type { ConnectionStatus, SubmitPinOptions } from "@/lib/socket";
 
 interface PinGateProps {
@@ -83,9 +84,14 @@ export function PinGate({
         <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/15 text-2xl text-emerald-400">
           ⌨
         </div>
-        <h1 className="text-xl font-semibold tracking-tight text-white">
-          Pair with Laptop
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            Pair with Laptop
+          </h1>
+          <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+            {WEB_APP_SHORT_VERSION}
+          </span>
+        </div>
         <p className="mt-1 max-w-xs text-xs text-zinc-400">
           Enter the 6-digit PIN shown in the Digital Keyboard window on your laptop.
         </p>

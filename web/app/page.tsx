@@ -7,7 +7,11 @@ import { PinGate } from "@/components/PinGate";
 import { ShortcutsTab } from "@/components/ShortcutsTab";
 import { TrackpadTab } from "@/components/TrackpadTab";
 import { TypeTab } from "@/components/TypeTab";
-import type { ModifierKeyName } from "@/lib/protocol";
+import {
+  WEB_APP_SHORT_VERSION,
+  WEB_APP_VERSION,
+  type ModifierKeyName,
+} from "@/lib/protocol";
 import {
   QUICK_ACTION_CATALOG,
   triggerHaptic,
@@ -115,12 +119,14 @@ export default function HomePage() {
     .map((id) => QUICK_ACTION_MAP.get(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a));
   const fullscreenActive = activeTab === "type" && isTypingFullscreen;
+  const versionMismatch =
+    Boolean(socket.agentVersion) && socket.agentVersion !== WEB_APP_VERSION;
 
   return (
     <div
       data-theme={settings.theme}
       className={`mx-auto flex h-dvh w-full flex-col overflow-hidden bg-zinc-950 text-zinc-100 ${
-        fullscreenActive ? "max-w-none" : "max-w-lg"
+        fullscreenActive ? "fixed inset-0 z-50 max-w-none" : "max-w-lg"
       }`}
     >
       {/* Top status bar (hidden in Fullscreen Typing Mode) */}
@@ -136,6 +142,12 @@ export default function HomePage() {
                 <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-100">
                   {socket.hostname || "Laptop"}
                 </h1>
+                <span
+                  title={`Phone UI v${WEB_APP_VERSION}`}
+                  className="shrink-0 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300"
+                >
+                  {WEB_APP_SHORT_VERSION}
+                </span>
                 {socket.isEncrypted && (
                   <span
                     title="Encrypted HTTPS / WSS connection"
@@ -203,6 +215,21 @@ export default function HomePage() {
         </header>
       )}
 
+      {/* Auto-reload banner if laptop agent version differs from cached phone UI */}
+      {!fullscreenActive && versionMismatch && socket.agentVersion && (
+        <button
+          type="button"
+          onClick={() => {
+            window.location.replace(
+              `${window.location.pathname}?v=${encodeURIComponent(socket.agentVersion || "")}`,
+            );
+          }}
+          className="shrink-0 border-b border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-center text-xs font-semibold text-emerald-200 active:bg-emerald-600/30"
+        >
+          Laptop is on v{socket.agentVersion} — Tap here to reload latest phone UI
+        </button>
+      )}
+
       {/* V6: Customizable Quick-Action Bar (hidden in Fullscreen Typing Mode) */}
       {!fullscreenActive && settings.showQuickBar && pinnedActions.length > 0 && (
         <div
@@ -262,6 +289,7 @@ export default function HomePage() {
             send={socket.send}
             sessionToken={socket.sessionToken}
             hostname={socket.hostname}
+            agentVersion={socket.agentVersion}
             deviceName={socket.deviceName}
             latencyMs={socket.latencyMs}
             isEncrypted={socket.isEncrypted}

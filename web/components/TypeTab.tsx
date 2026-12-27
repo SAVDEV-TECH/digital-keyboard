@@ -178,6 +178,49 @@ function RepeatButton({
   );
 }
 
+function requestBrowserFullscreen(lockLandscape = false): void {
+  if (typeof document === "undefined") return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  const lockOrient = () => {
+    if (!lockLandscape || typeof screen === "undefined") return;
+    const orient = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    if (orient && typeof orient.lock === "function") {
+      void orient.lock("landscape").catch(() => {});
+    }
+  };
+  if (document.fullscreenElement) {
+    lockOrient();
+    return;
+  }
+  const req = el.requestFullscreen?.() ?? el.webkitRequestFullscreen?.();
+  if (req && typeof (req as Promise<void>).then === "function") {
+    void (req as Promise<void>).then(lockOrient).catch(() => {});
+  } else {
+    lockOrient();
+  }
+}
+
+function exitBrowserFullscreen(): void {
+  if (typeof document === "undefined") return;
+  try {
+    const orient = screen?.orientation as ScreenOrientation & {
+      unlock?: () => void;
+    };
+    if (orient && typeof orient.unlock === "function") {
+      orient.unlock();
+    }
+  } catch {
+    // Ignore orientation unlock errors
+  }
+  if (document.fullscreenElement && document.exitFullscreen) {
+    void document.exitFullscreen().catch(() => {});
+  }
+}
+
 export function TypeTab({
   send,
   heldModifiers,
@@ -423,11 +466,27 @@ export function TypeTab({
     }
   };
 
+  const enterFullScreenMode = (nextMode?: "live" | "compose" | "qwerty", lockLandscape = false) => {
+    triggerHaptic(10);
+    if (nextMode) {
+      setMode(nextMode);
+    }
+    onSetFullscreen(true);
+    requestBrowserFullscreen(lockLandscape);
+  };
+
+  const handleExitFullscreen = () => {
+    triggerHaptic(8);
+    exitBrowserFullscreen();
+    onSetFullscreen(false);
+  };
+
   const selectMode = (nextMode: "live" | "compose" | "qwerty") => {
     triggerHaptic(8);
     setMode(nextMode);
     if (nextMode === "qwerty") {
       onSetFullscreen(true);
+      requestBrowserFullscreen(false);
     }
   };
 
@@ -436,7 +495,7 @@ export function TypeTab({
       aria-label="Type tab"
       className="flex h-full flex-col gap-2 overflow-hidden"
     >
-      {/* Mode switcher: Live / Compose / Full Keys + Voice + Fullscreen toggle */}
+      {/* Mode switcher: Live / Compose / Full Keys + Voice + Rotate/Fullscreen toggle */}
       <div className="flex shrink-0 items-center justify-between gap-1.5">
         <div
           role="radiogroup"
@@ -499,13 +558,28 @@ export function TypeTab({
           {!isFullscreen && <span>{isListening ? "Stop" : "Voice"}</span>}
         </button>
 
+        {isFullscreen && (
+          <button
+            type="button"
+            aria-label="Rotate to landscape fullscreen"
+            title="Lock wide landscape fullscreen"
+            onClick={() => enterFullScreenMode(undefined, true)}
+            className="flex h-10 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 text-xs font-semibold text-zinc-200 active:scale-95 active:bg-zinc-800"
+          >
+            ↻ Wide
+          </button>
+        )}
+
         <button
           type="button"
           aria-pressed={isFullscreen}
           aria-label={isFullscreen ? "Exit fullscreen typing" : "Fullscreen typing mode"}
           onClick={() => {
-            triggerHaptic(8);
-            onSetFullscreen(!isFullscreen);
+            if (isFullscreen) {
+              handleExitFullscreen();
+            } else {
+              enterFullScreenMode(undefined, false);
+            }
           }}
           className={`flex h-10 shrink-0 items-center justify-center rounded-xl border px-2.5 text-xs font-semibold active:scale-95 ${
             isFullscreen
@@ -554,7 +628,7 @@ export function TypeTab({
           {/* Compact recent-key preview strip */}
           <div className="flex shrink-0 items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-xs text-zinc-400">
             <span className="truncate font-mono text-zinc-200">
-              {lastKeyPreview || "Full-Screen Laptop Keyboard (rotate phone sideways for widest keys)"}
+              {lastKeyPreview || "Full-Screen Keyboard · Tap ↻ Wide for landscape laptop keys"}
             </span>
             {lastKeyPreview && (
               <button
@@ -719,7 +793,7 @@ export function TypeTab({
           </div>
         </div>
       ) : mode === "live" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col gap-1.5">
           <textarea
             aria-label="Live typing box"
             value={liveText}
@@ -727,12 +801,21 @@ export function TypeTab({
             onChange={handleLiveChange}
             onKeyDown={handleLiveKeyDown}
             onBeforeInput={handleLiveBeforeInput}
-            placeholder="Tap here to type live on your laptop…&#10;&#10;Auto-expands to full screen while typing. Autocorrect, swipe, voice, emoji, and ₦ sync automatically."
+            placeholder="Tap here to type live on your laptop…&#10;&#10;Auto-expands to full screen while typing, or tap Full-Screen Keyboard below for a wide laptop keyboard."
             autoCapitalize="sentences"
             autoCorrect="on"
             spellCheck
             className="min-h-0 w-full flex-1 resize-none rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none select-text"
           />
+          {!isFullscreen && (
+            <button
+              type="button"
+              onClick={() => enterFullScreenMode("qwerty", true)}
+              className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-xs font-semibold text-emerald-300 active:scale-[0.98] active:bg-emerald-500/20"
+            >
+              <span>⛶ Open Full-Screen Laptop Keyboard</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2">

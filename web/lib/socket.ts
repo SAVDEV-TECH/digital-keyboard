@@ -60,6 +60,7 @@ export interface AgentSocketState {
   remembered: boolean;
   deviceName: string;
   hostname: string;
+  agentVersion: string | null;
   latencyMs: number | null;
   authError: string | null;
   attemptsLeft: number | null;
@@ -188,6 +189,7 @@ export function useAgentSocket(options?: {
   const [remembered, setRemembered] = useState<boolean>(false);
   const [deviceName, setDeviceName] = useState<string>("Phone");
   const [hostname, setHostname] = useState<string>("");
+  const [agentVersion, setAgentVersion] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
@@ -549,6 +551,7 @@ export function useAgentSocket(options?: {
           setHasSavedToken(true);
           setRemembered(isRemembered);
           setHostname(msg.hostname);
+          setAgentVersion(msg.agent_version ?? null);
           setHasPairedOnce(true);
           setAuthError(null);
           setAttemptsLeft(null);
@@ -788,6 +791,7 @@ export function useAgentSocket(options?: {
     remembered,
     deviceName,
     hostname,
+    agentVersion,
     latencyMs,
     authError,
     attemptsLeft,

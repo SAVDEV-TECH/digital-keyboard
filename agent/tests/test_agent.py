@@ -979,8 +979,14 @@ def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
                 await phone_ws.send(json.dumps({"type": "auth", "pin": "616161"}))
                 auth_msg = json.loads(await phone_ws.recv())
                 assert auth_msg["ok"] is True
+                assert auth_msg.get("agent_version") == "6.2.0"
                 token = auth_msg["token"]
                 headers = {"Authorization": f"Bearer {token}"}
+
+                # Root HTML includes no-store cache header so phones always pick up updates
+                root_resp = await http.get("/")
+                assert root_resp.status_code == 200
+                assert "no-store" in root_resp.headers.get("cache-control", "")
 
                 # Start zero-disk cast session
                 start_resp = await http.post(

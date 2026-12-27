@@ -209,6 +209,9 @@ export type ClientMessage =
     }
   | { type: "ping" };
 
+export const WEB_APP_VERSION = "6.2.0";
+export const WEB_APP_SHORT_VERSION = "v6.2";
+
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
 
 export type ServerMessage =
@@ -219,6 +222,7 @@ export type ServerMessage =
       hostname: string;
       remembered?: boolean;
       device_name?: string;
+      agent_version?: string;
     }
   | {
       type: "auth_result";

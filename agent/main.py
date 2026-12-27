@@ -45,7 +45,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "6.1.0"
+AGENT_VERSION = "6.2.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -605,6 +605,16 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def no_cache_html_middleware(request: Request, call_next: Callable[..., Any]) -> Response:
+        response: Response = await call_next(request)
+        content_type = response.headers.get("content-type", "").lower()
+        if request.url.path in ("/", "/index.html") or "text/html" in content_type:
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
+
     def _require_auth(request: Request) -> str | None:
         token = _extract_bearer_token(request)
         if not token or not agent.auth.verify_token(token).ok:
@@ -1129,6 +1139,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                                 "hostname": socket.gethostname(),
                                 "remembered": outcome.remembered,
                                 "device_name": outcome.device_name,
+                                "agent_version": AGENT_VERSION,
                             }
                         )
                     else:

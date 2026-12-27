@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { WEB_APP_VERSION } from "@/lib/protocol";
 import {
   QUICK_ACTION_CATALOG,
   triggerHaptic,
@@ -15,6 +16,7 @@ interface SettingsPanelProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   sessionToken: string | null;
   hostname: string;
+  agentVersion: string | null;
   deviceName: string;
   latencyMs: number | null;
   isEncrypted: boolean;
@@ -41,6 +43,7 @@ export function SettingsPanel({
   onUpdateSettings,
   sessionToken,
   hostname,
+  agentVersion,
   deviceName,
   latencyMs,
   isEncrypted,
@@ -457,6 +460,18 @@ export function SettingsPanel({
           <span className="text-zinc-400">Laptop</span>
           <span className="font-mono font-semibold text-zinc-100">
             {hostname || "Laptop"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between py-0.5">
+          <span className="text-zinc-400">Phone UI Version</span>
+          <span className="font-mono font-semibold text-emerald-400">
+            v{WEB_APP_VERSION}
+          </span>
+        </div>
+        <div className="flex items-center justify-between py-0.5">
+          <span className="text-zinc-400">Laptop Agent</span>
+          <span className="font-mono font-semibold text-zinc-100">
+            {agentVersion ? `v${agentVersion}` : "Connected"}
           </span>
         </div>
         <div className="flex items-center justify-between py-0.5">
