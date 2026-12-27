@@ -11,7 +11,7 @@ import { PresentationPanel } from "@/components/PresentationPanel";
 import { ScreenPanel } from "@/components/ScreenPanel";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { SystemPanel } from "@/components/SystemPanel";
-import type { ClientMessage, LaptopStatus } from "@/lib/protocol";
+import type { AudioStatus, ClientMessage, LaptopStatus } from "@/lib/protocol";
 import type { AppSettings } from "@/lib/settings";
 import type {
   ClipboardSyncFeedback,
@@ -44,6 +44,7 @@ interface MoreTabProps {
   systemFeedback: SystemFeedback | null;
   launchFeedback: LaunchFeedback | null;
   laptopStatus: LaptopStatus | null;
+  audioStatus: AudioStatus | null;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onForgetSavedSession: () => void;
@@ -75,6 +76,7 @@ export function MoreTab({
   systemFeedback,
   launchFeedback,
   laptopStatus,
+  audioStatus,
   settings,
   onUpdateSettings,
   onForgetSavedSession,
@@ -110,7 +112,9 @@ export function MoreTab({
         })}
       </div>
 
-      {section === "media" && <MediaPanel send={send} />}
+      {section === "media" && (
+        <MediaPanel send={send} audioStatus={audioStatus} />
+      )}
       {section === "screen" && (
         <ScreenPanel send={send} sessionToken={sessionToken} />
       )}

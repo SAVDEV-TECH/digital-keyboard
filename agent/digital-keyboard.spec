@@ -11,6 +11,7 @@ if not (WEB_OUT_DIR / "index.html").is_file():
     )
 
 hiddenimports = [
+    "audio",
     "auth",
     "autostart",
     "files",
@@ -23,6 +24,7 @@ hiddenimports = [
     "tls",
     "tray",
     "ui",
+    "updates",
     "cryptography",
     "cryptography.x509",
     "cryptography.hazmat.backends.openssl",

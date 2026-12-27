@@ -119,6 +119,13 @@ export interface LaptopStatus {
   active_window: string;
 }
 
+export interface AudioStatus {
+  ok: boolean;
+  volume: number | null;
+  muted: boolean | null;
+  message: string;
+}
+
 export type ClientMessage =
   | {
       type: "auth";
@@ -138,6 +145,7 @@ export type ClientMessage =
       x_norm: number;
       y_norm: number;
       action?: AbsoluteMouseAction;
+      monitor?: string;
     }
   | { type: "scroll"; dx?: number; dy: number }
   | { type: "clipboard_set"; value: string }
@@ -147,6 +155,9 @@ export type ClientMessage =
   | { type: "launch_app"; app: string }
   | { type: "status_get" }
   | { type: "privacy_shield"; mode?: PrivacyShieldMode }
+  | { type: "audio_get" }
+  | { type: "audio_set"; volume: number }
+  | { type: "audio_mute"; muted: boolean }
   | { type: "ping" };
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
@@ -179,6 +190,7 @@ export type ServerMessage =
     }
   | { type: "launch_result"; ok: boolean; message: string }
   | ({ type: "laptop_status" } & LaptopStatus)
+  | ({ type: "audio_status" } & AudioStatus)
   | {
       type: "notice";
       code: "kicked" | "agent_disconnect";

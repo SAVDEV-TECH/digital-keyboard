@@ -23,6 +23,7 @@ _AGENT_DIR = Path(__file__).resolve().parent
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
+from audio import AudioController  # noqa: E402
 from auth import AuthManager, default_paired_devices_path  # noqa: E402
 from autostart import (  # noqa: E402
     is_autostart_enabled,
@@ -38,8 +39,10 @@ from screen import ScreenCapturer  # noqa: E402
 from system_ctrl import SystemController  # noqa: E402
 from tls import LocalTlsCert, ensure_local_tls_cert  # noqa: E402
 from ui import UIEvent  # noqa: E402
+from updates import UpdateChecker  # noqa: E402
 
 
+AGENT_VERSION = "5.0.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -136,6 +139,8 @@ class AgentController:
         screen: ScreenCapturer | None = None,
         launcher: AppLauncher | None = None,
         monitor: SystemMonitor | None = None,
+        audio: AudioController | None = None,
+        updates: UpdateChecker | None = None,
         on_ui_event: Callable[[UIEvent], None] | None = None,
     ) -> None:
         self.auth = auth or AuthManager(storage_path=default_paired_devices_path())
@@ -146,6 +151,8 @@ class AgentController:
         self.screen = screen or ScreenCapturer()
         self.launcher = launcher or AppLauncher()
         self.monitor = monitor or SystemMonitor()
+        self.audio = audio or AudioController()
+        self.updates = updates or UpdateChecker(current_version=AGENT_VERSION)
         self._on_ui_event = on_ui_event
         self._active_ws: WebSocket | None = None
         self._active_ip: str = ""
@@ -379,6 +386,7 @@ class AgentController:
                 x_norm = payload.get("x_norm")
                 y_norm = payload.get("y_norm")
                 action = payload.get("action", "click")
+                monitor_id = payload.get("monitor")
                 if (
                     not isinstance(x_norm, (int, float))
                     or isinstance(x_norm, bool)
@@ -387,9 +395,28 @@ class AgentController:
                     or not isinstance(action, str)
                 ):
                     raise ValueError("mouse_abs requires numeric x_norm/y_norm and string action")
-                px, py = self.screen.norm_to_pixels(x_norm, y_norm)
+                px, py = self.screen.norm_to_pixels(
+                    x_norm,
+                    y_norm,
+                    monitor=monitor_id if isinstance(monitor_id, str) else None,
+                )
                 self.mouse.click_at(px, py, action)
                 return None
+
+            if msg_type == "audio_get":
+                return self.audio.get_status()
+
+            if msg_type == "audio_set":
+                volume = payload.get("volume")
+                if not isinstance(volume, (int, float)) or isinstance(volume, bool):
+                    raise ValueError("audio_set.volume must be a number between 0 and 100")
+                return self.audio.set_volume(volume)
+
+            if msg_type == "audio_mute":
+                muted = payload.get("muted")
+                if not isinstance(muted, bool):
+                    raise ValueError("audio_mute.muted must be a boolean")
+                return self.audio.set_mute(muted)
 
             if msg_type == "scroll":
                 dx = payload.get("dx", 0)
@@ -487,7 +514,7 @@ def _extract_bearer_token(request: Request) -> str | None:
 
 def create_app(controller: AgentController | None = None) -> FastAPI:
     agent = controller or AgentController()
-    app = FastAPI(title="Digital Keyboard Agent", version="4.0.0")
+    app = FastAPI(title="Digital Keyboard Agent", version=AGENT_VERSION)
     app.state.controller = agent
 
     app.add_middleware(
@@ -507,12 +534,22 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "4.0.0",
+            "version": AGENT_VERSION,
             "hostname": socket.gethostname(),
             "connected": agent.is_connected,
             "remembered_devices": len(agent.auth.paired_devices),
             "tls_port": agent.tls_port,
         }
+
+    @app.get("/api/update-check")
+    async def check_updates(request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        result = await asyncio.to_thread(agent.updates.check)
+        return JSONResponse(status_code=200, content=result)
 
     @app.post("/api/upload")
     async def upload_file(request: Request) -> JSONResponse:
@@ -610,11 +647,22 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
             media_type="application/octet-stream",
         )
 
+    @app.get("/api/screen/monitors")
+    async def list_screen_monitors(request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        monitors = [m.to_dict() for m in agent.screen.list_monitors()]
+        return JSONResponse(status_code=200, content={"ok": True, "monitors": monitors})
+
     @app.get("/api/screen")
     async def capture_screen(
         request: Request,
         max_width: int = 960,
         quality: int = 65,
+        monitor: str | None = None,
     ) -> Response:
         if not _require_auth(request):
             return JSONResponse(
@@ -622,7 +670,11 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
                 content={"ok": False, "message": "Authentication required"},
             )
         try:
-            frame = agent.screen.capture_jpeg(max_width=max_width, quality=quality)
+            frame = agent.screen.capture_jpeg(
+                max_width=max_width,
+                quality=quality,
+                monitor=monitor,
+            )
         except Exception as exc:
             return JSONResponse(
                 status_code=503,
@@ -634,6 +686,7 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
             headers={
                 "X-Screen-Width": str(frame.screen_width),
                 "X-Screen-Height": str(frame.screen_height),
+                "X-Monitor-Id": frame.monitor_id,
                 "Cache-Control": "no-store",
             },
         )
@@ -875,7 +928,7 @@ def print_startup_banner(
     formatted_pin = f"{pin[:3]} {pin[3:]}"
 
     print("=" * 56)
-    print("  Digital Keyboard Agent v4.0.0")
+    print(f"  Digital Keyboard Agent v{AGENT_VERSION}")
     print("=" * 56)
     print(f"  Laptop   : {socket.gethostname()}")
     print(f"  LAN IP   : {lan_ip}")

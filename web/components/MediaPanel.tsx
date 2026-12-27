@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import type { ClientMessage, SpecialKeyName } from "@/lib/protocol";
+import { useEffect, useRef, useState } from "react";
+import type { AudioStatus, ClientMessage, SpecialKeyName } from "@/lib/protocol";
 import { triggerHaptic } from "@/lib/settings";
 import { useRepeatAction } from "@/lib/useRepeatAction";
 
 interface MediaPanelProps {
   send: (msg: ClientMessage) => boolean;
+  audioStatus: AudioStatus | null;
 }
 
 type RemotePreset = "system" | "youtube" | "streaming" | "browser";
@@ -18,9 +19,19 @@ const PRESETS: { id: RemotePreset; label: string }[] = [
   { id: "browser", label: "Browser" },
 ];
 
-export function MediaPanel({ send }: MediaPanelProps) {
+export function MediaPanel({ send, audioStatus }: MediaPanelProps) {
   const [preset, setPreset] = useState<RemotePreset>("system");
   const [lastAction, setLastAction] = useState<string | null>(null);
+  const [sliderDraft, setSliderDraft] = useState<number | null>(null);
+  const throttleRef = useRef<number>(0);
+
+  // Query initial exact Windows volume when Media panel mounts
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      send({ type: "audio_get" });
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [send]);
 
   const flash = (label: string) => {
     setLastAction(label);
@@ -47,17 +58,37 @@ export function MediaPanel({ send }: MediaPanelProps) {
     flash(label);
   };
 
+  const sendVolumeExact = (val: number, immediate = false) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    const now = Date.now();
+    if (immediate || now - throttleRef.current >= 60) {
+      throttleRef.current = now;
+      send({ type: "audio_set", volume: clamped });
+    }
+  };
+
   const volDownRepeat = useRepeatAction(() => {
     triggerHaptic(8);
     send({ type: "key", key: "volume_down", action: "tap" });
     flash("Volume Down");
+    window.setTimeout(() => send({ type: "audio_get" }), 120);
   });
 
   const volUpRepeat = useRepeatAction(() => {
     triggerHaptic(8);
     send({ type: "key", key: "volume_up", action: "tap" });
     flash("Volume Up");
+    window.setTimeout(() => send({ type: "audio_get" }), 120);
   });
+
+  const displayedVolume =
+    sliderDraft !== null
+      ? sliderDraft
+      : typeof audioStatus?.volume === "number"
+        ? audioStatus.volume
+        : 50;
+
+  const isMuted = Boolean(audioStatus?.muted);
 
   const tileBtn =
     "flex h-14 flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 px-2 text-xs font-semibold text-zinc-100 select-none active:scale-95 active:bg-zinc-800";
@@ -104,7 +135,7 @@ export function MediaPanel({ send }: MediaPanelProps) {
           <button
             type="button"
             onClick={() => tapKey("media_play_pause", "Play / Pause")}
-            className="mb-3 flex h-18 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 text-lg font-semibold text-white transition-transform active:scale-[0.98] active:bg-emerald-500"
+            className="mb-3 flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 text-lg font-semibold text-white transition-transform active:scale-[0.98] active:bg-emerald-500"
           >
             <span aria-hidden="true" className="text-2xl">
               ⏯
@@ -116,7 +147,7 @@ export function MediaPanel({ send }: MediaPanelProps) {
             <button
               type="button"
               onClick={() => tapKey("media_previous", "Previous Track")}
-              className="flex h-15 items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 text-base font-medium text-zinc-100 active:scale-95 active:bg-zinc-800"
+              className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 text-base font-medium text-zinc-100 active:scale-95 active:bg-zinc-800"
             >
               <span aria-hidden="true" className="text-xl">
                 ⏮
@@ -127,7 +158,7 @@ export function MediaPanel({ send }: MediaPanelProps) {
             <button
               type="button"
               onClick={() => tapKey("media_next", "Next Track")}
-              className="flex h-15 items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 text-base font-medium text-zinc-100 active:scale-95 active:bg-zinc-800"
+              className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 text-base font-medium text-zinc-100 active:scale-95 active:bg-zinc-800"
             >
               <span>Next</span>
               <span aria-hidden="true" className="text-xl">
@@ -410,50 +441,98 @@ export function MediaPanel({ send }: MediaPanelProps) {
         </div>
       )}
 
-      {/* Always-accessible System Volume bar */}
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
-        <div className="mb-2.5 flex items-center justify-between">
+      {/* Always-accessible Exact Master Volume Slider + Quick Buttons */}
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+        <div className="flex items-center justify-between">
           <span className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">
             Master Volume
           </span>
-          <span className="text-[11px] text-zinc-500">Hold − or + to repeat</span>
+          <span className="font-mono text-xs font-semibold text-emerald-400">
+            {isMuted
+              ? "Muted"
+              : typeof audioStatus?.volume === "number" || sliderDraft !== null
+                ? `${displayedVolume}%`
+                : "Windows Audio"}
+          </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
+        {/* Exact 0-100% volume slider */}
+        <input
+          type="range"
+          aria-label="Master volume slider"
+          min={0}
+          max={100}
+          step={1}
+          value={displayedVolume}
+          onChange={(e) => {
+            const val = Number(e.target.value);
+            setSliderDraft(val);
+            sendVolumeExact(val, false);
+          }}
+          onPointerUp={() => {
+            if (sliderDraft !== null) {
+              sendVolumeExact(sliderDraft, true);
+              setSliderDraft(null);
+            }
+          }}
+          className="h-2 w-full accent-emerald-500"
+        />
+
+        {/* Quick volume presets */}
+        <div className="grid grid-cols-5 gap-1.5">
+          {[0, 25, 50, 75, 100].map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                setSliderDraft(null);
+                sendVolumeExact(pct, true);
+                flash(`Volume ${pct}%`);
+              }}
+              className="h-8 rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-[11px] font-medium text-zinc-300 active:bg-zinc-800"
+            >
+              {pct}%
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             aria-label="Volume Down"
             {...volDownRepeat}
-            className="flex h-15 flex-col items-center justify-center gap-0.5 rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 select-none active:scale-95 active:bg-zinc-800"
+            className="flex h-13 flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 select-none active:scale-95 active:bg-zinc-800"
           >
-            <span aria-hidden="true" className="text-lg">
-              🔉
-            </span>
-            <span className="text-xs font-semibold">Vol −</span>
+            <span className="text-xs font-semibold">🔉 Vol −</span>
           </button>
 
           <button
             type="button"
             aria-label="Mute"
-            onClick={() => tapKey("volume_mute", "Mute Toggle")}
-            className="flex h-15 flex-col items-center justify-center gap-0.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-200 select-none active:scale-95 active:bg-amber-500/20"
+            onClick={() => {
+              if (audioStatus?.ok) {
+                triggerHaptic(12);
+                send({ type: "audio_mute", muted: !isMuted });
+                flash(!isMuted ? "Muted" : "Unmuted");
+              } else {
+                tapKey("volume_mute", "Mute Toggle");
+              }
+            }}
+            className="flex h-13 flex-col items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-200 select-none active:scale-95 active:bg-amber-500/20"
           >
-            <span aria-hidden="true" className="text-lg">
-              🔇
+            <span className="text-xs font-semibold">
+              {isMuted ? "🔊 Unmute" : "🔇 Mute"}
             </span>
-            <span className="text-xs font-semibold">Mute</span>
           </button>
 
           <button
             type="button"
             aria-label="Volume Up"
             {...volUpRepeat}
-            className="flex h-15 flex-col items-center justify-center gap-0.5 rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 select-none active:scale-95 active:bg-zinc-800"
+            className="flex h-13 flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 select-none active:scale-95 active:bg-zinc-800"
           >
-            <span aria-hidden="true" className="text-lg">
-              🔊
-            </span>
-            <span className="text-xs font-semibold">Vol +</span>
+            <span className="text-xs font-semibold">🔊 Vol +</span>
           </button>
         </div>
       </div>

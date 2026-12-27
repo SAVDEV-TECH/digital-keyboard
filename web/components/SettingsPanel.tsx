@@ -49,6 +49,45 @@ export function SettingsPanel({
   const [renameDraft, setRenameDraft] = useState("");
   const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
   const [localDeviceName, setLocalDeviceName] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<{
+    ok: boolean;
+    current_version: string;
+    latest_version: string | null;
+    update_available: boolean;
+    release_url: string;
+    download_url: string | null;
+    message: string;
+  } | null>(null);
+
+  const handleCheckUpdates = async () => {
+    if (!sessionToken || checkingUpdate) return;
+    triggerHaptic(10);
+    setCheckingUpdate(true);
+    try {
+      const base = getAgentHttpBaseUrl();
+      const resp = await fetch(`${base}/api/update-check`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        cache: "no-store",
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        setUpdateResult(data);
+      }
+    } catch {
+      setUpdateResult({
+        ok: false,
+        current_version: "5.0.0",
+        latest_version: null,
+        update_available: false,
+        release_url: "https://github.com/SAVDEV-TECH/digital-keyboard/releases",
+        download_url: null,
+        message: "Could not check for updates.",
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const loadDevices = useCallback(async () => {
     if (!sessionToken) return;
@@ -358,6 +397,48 @@ export function SettingsPanel({
           >
             Forget Saved Pairing on This Phone
           </button>
+        )}
+      </div>
+
+      {/* Software Updates */}
+      <div className="flex flex-col gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold tracking-wide text-zinc-400 uppercase">
+            Software Updates
+          </span>
+          <button
+            type="button"
+            disabled={checkingUpdate || !sessionToken}
+            onClick={() => void handleCheckUpdates()}
+            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white active:scale-95 active:bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-500"
+          >
+            {checkingUpdate ? "Checking…" : "Check for Updates"}
+          </button>
+        </div>
+
+        {updateResult && (
+          <div
+            role="status"
+            className={`rounded-xl border px-3 py-2 ${
+              updateResult.update_available
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                : updateResult.ok
+                  ? "border-zinc-800 bg-zinc-950 text-zinc-300"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+            }`}
+          >
+            <p>{updateResult.message}</p>
+            {updateResult.update_available && (
+              <a
+                href={updateResult.download_url || updateResult.release_url}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1.5 inline-block font-semibold text-emerald-400 underline"
+              >
+                Download v{updateResult.latest_version} →
+              </a>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  AudioStatus,
   ClientMessage,
   LaptopStatus,
   ServerMessage,
@@ -68,6 +69,7 @@ export interface AgentSocketState {
   systemFeedback: SystemFeedback | null;
   launchFeedback: LaunchFeedback | null;
   laptopStatus: LaptopStatus | null;
+  audioStatus: AudioStatus | null;
   submitPin: (pin: string, options?: SubmitPinOptions) => void;
   send: (msg: ClientMessage) => boolean;
   disconnect: () => void;
@@ -191,6 +193,7 @@ export function useAgentSocket(options?: {
   const [systemFeedback, setSystemFeedback] = useState<SystemFeedback | null>(null);
   const [launchFeedback, setLaunchFeedback] = useState<LaunchFeedback | null>(null);
   const [laptopStatus, setLaptopStatus] = useState<LaptopStatus | null>(null);
+  const [audioStatus, setAudioStatus] = useState<AudioStatus | null>(null);
 
   const onConnectionLostRef = useRef(options?.onConnectionLost);
   useEffect(() => {
@@ -419,6 +422,16 @@ export function useAgentSocket(options?: {
           ram_total_gb: msg.ram_total_gb,
           cpu_percent: msg.cpu_percent,
           active_window: msg.active_window,
+        });
+        return;
+      }
+
+      if (msg.type === "audio_status") {
+        setAudioStatus({
+          ok: msg.ok,
+          volume: msg.volume,
+          muted: msg.muted,
+          message: msg.message,
         });
         return;
       }
@@ -687,6 +700,7 @@ export function useAgentSocket(options?: {
     systemFeedback,
     launchFeedback,
     laptopStatus,
+    audioStatus,
     submitPin,
     send,
     disconnect,

@@ -13,6 +13,7 @@ AGENT_DIR = Path(__file__).resolve().parent.parent
 if str(AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(AGENT_DIR))
 
+from audio import AudioController  # noqa: E402
 from auth import AuthManager  # noqa: E402
 from autostart import (  # noqa: E402
     APP_VALUE_NAME,
@@ -23,13 +24,14 @@ from autostart import (  # noqa: E402
 from files import FileReceiver, sanitize_filename  # noqa: E402
 from keys import KeyController, MAX_CLIPBOARD_LENGTH, MAX_TEXT_LENGTH  # noqa: E402
 from launcher import AppLauncher, validate_http_url  # noqa: E402
-from main import AgentController, create_app  # noqa: E402
+from main import AGENT_VERSION, AgentController, create_app  # noqa: E402
 from monitor import SystemMonitor  # noqa: E402
 from mouse import MouseController  # noqa: E402
-from screen import ScreenCapturer  # noqa: E402
+from screen import MonitorInfo, ScreenCapturer  # noqa: E402
 from system_ctrl import SystemController  # noqa: E402
 from tls import ensure_local_tls_cert  # noqa: E402
 from tray import create_tray_icon_image  # noqa: E402
+from updates import UpdateChecker, parse_semver  # noqa: E402
 
 
 class FakeKeyboardBackend:
@@ -193,9 +195,44 @@ def make_test_stack(
         browse_roots=browse_roots,
         max_bytes=max_upload_bytes,
     )
-    screen = ScreenCapturer(grabber=fake_grab, size_getter=lambda: (1920, 1080))
+    audio_state = {"volume": 45, "muted": False}
+
+    def fake_audio_get() -> tuple[int, bool]:
+        return audio_state["volume"], audio_state["muted"]
+
+    def fake_audio_set(vol: int) -> bool:
+        audio_state["volume"] = vol
+        return True
+
+    def fake_audio_mute(muted: bool) -> bool:
+        audio_state["muted"] = muted
+        return True
+
+    screen = ScreenCapturer(
+        grabber=fake_grab,
+        size_getter=lambda: (1920, 1080),
+        monitor_lister=lambda: [],
+    )
     launcher = AppLauncher(url_opener=fake_open_url, app_runner=fake_launch_app)
     monitor = SystemMonitor(provider=fake_status)
+    audio = AudioController(
+        state_getter=fake_audio_get,
+        volume_setter=fake_audio_set,
+        mute_setter=fake_audio_mute,
+    )
+    updates = UpdateChecker(
+        current_version=AGENT_VERSION,
+        fetcher=lambda: {
+            "tag_name": "v9.9.9",
+            "html_url": "https://github.com/SAVDEV-TECH/digital-keyboard/releases/tag/v9.9.9",
+            "assets": [
+                {
+                    "name": "DigitalKeyboard.exe",
+                    "browser_download_url": "https://github.com/SAVDEV-TECH/digital-keyboard/releases/download/v9.9.9/DigitalKeyboard.exe",
+                }
+            ],
+        },
+    )
     controller = AgentController(
         auth=auth,
         keys=keys,
@@ -205,6 +242,8 @@ def make_test_stack(
         screen=screen,
         launcher=launcher,
         monitor=monitor,
+        audio=audio,
+        updates=updates,
     )
     app = create_app(controller)
     return {
@@ -218,6 +257,7 @@ def make_test_stack(
         "system_events": system_events,
         "launch_events": launch_events,
         "brightness_state": brightness_state,
+        "audio_state": audio_state,
         "controller": controller,
         "app": app,
     }
@@ -627,7 +667,7 @@ def test_websocket_rejects_unauthenticated_and_handles_full_protocol():
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
-    assert health.json()["version"] == "4.0.0"
+    assert health.json()["version"] == AGENT_VERSION
 
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "text", "value": "pwned"})
@@ -750,3 +790,83 @@ def test_autostart_registry_helper_and_tray_icon():
     assert img_wait.size == (64, 64)
     assert img_conn.size == (64, 64)
     assert img_wait.tobytes() != img_conn.tobytes()
+
+
+def test_v5_multi_monitor_capture_and_coordinate_mapping():
+    monitors = [
+        MonitorInfo(id="0", label="Monitor 1 (Primary)", left=0, top=0, width=1920, height=1080, is_primary=True),
+        MonitorInfo(id="1", label="Monitor 2", left=-1280, top=0, width=1280, height=720, is_primary=False),
+    ]
+
+    def grab_for_mon(mon: MonitorInfo) -> Image.Image:
+        return Image.new("RGB", (mon.width, mon.height), color=(10, 20, 30))
+
+    env = make_test_stack(pin="505050")
+    env["controller"].screen = ScreenCapturer(
+        grabber=grab_for_mon,
+        monitor_lister=lambda: monitors,
+    )
+    client = TestClient(env["app"])
+
+    # Unauthenticated monitor list rejected
+    assert client.get("/api/screen/monitors").status_code == 401
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "505050"})
+        token = ws.receive_json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # Lists 2 physical monitors + virtual "all" display
+        m_resp = client.get("/api/screen/monitors", headers=headers)
+        assert m_resp.status_code == 200
+        ids = [m["id"] for m in m_resp.json()["monitors"]]
+        assert ids == ["0", "1", "all"]
+
+        # Capture Monitor 2 (left=-1280, width=1280, height=720)
+        shot = client.get("/api/screen?monitor=1&max_width=640", headers=headers)
+        assert shot.status_code == 200
+        assert shot.headers["x-monitor-id"] == "1"
+        assert shot.headers["x-screen-width"] == "1280"
+
+        # Tap center of Monitor 2 maps to negative X (-640, 360)!
+        ws.send_json({"type": "mouse_abs", "x_norm": 0.5, "y_norm": 0.5, "action": "click", "monitor": "1"})
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+        assert ("position", (-640, 360)) in env["mouse"].events
+
+
+def test_v5_exact_audio_slider_and_update_checker():
+    assert parse_semver("v5.0.0") > parse_semver("v4.9.9")
+    assert parse_semver("v5.1.0") > parse_semver("v5.0.0")
+
+    env = make_test_stack(pin="515151")
+    client = TestClient(env["app"])
+
+    assert client.get("/api/update-check").status_code == 401
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "515151"})
+        token = ws.receive_json()["token"]
+
+        # Audio get / set / mute
+        ws.send_json({"type": "audio_get"})
+        st = ws.receive_json()
+        assert st["type"] == "audio_status" and st["ok"] is True and st["volume"] == 45 and st["muted"] is False
+
+        ws.send_json({"type": "audio_set", "volume": 80})
+        st2 = ws.receive_json()
+        assert st2["ok"] is True and st2["volume"] == 80
+        assert env["audio_state"]["volume"] == 80
+
+        ws.send_json({"type": "audio_mute", "muted": True})
+        st3 = ws.receive_json()
+        assert st3["ok"] is True and st3["muted"] is True
+
+        # Update checker detects mock v9.9.9 release
+        upd = client.get("/api/update-check", headers={"Authorization": f"Bearer {token}"})
+        assert upd.status_code == 200
+        body = upd.json()
+        assert body["ok"] is True
+        assert body["update_available"] is True
+        assert body["latest_version"] == "9.9.9"
+        assert body["download_url"].endswith("DigitalKeyboard.exe")

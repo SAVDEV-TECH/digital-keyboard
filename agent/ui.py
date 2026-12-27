@@ -65,7 +65,7 @@ class AgentWindow:
         initial_url = https_url if (use_https_now and https_url) else url
 
         self.root = tk.Tk()
-        self.root.title("Digital Keyboard Agent v4")
+        self.root.title("Digital Keyboard Agent v5")
         self.root.configure(bg="#09090b")
         self.root.resizable(False, False)
         self.root.protocol(
@@ -81,7 +81,7 @@ class AgentWindow:
         # Header
         tk.Label(
             container,
-            text="Digital Keyboard v4",
+            text="Digital Keyboard v5",
             font=("Segoe UI", 15, "bold"),
             fg="#f4f4f5",
             bg="#09090b",

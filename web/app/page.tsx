@@ -214,6 +214,7 @@ export default function HomePage() {
             systemFeedback={socket.systemFeedback}
             launchFeedback={socket.launchFeedback}
             laptopStatus={socket.laptopStatus}
+            audioStatus={socket.audioStatus}
             settings={settings}
             onUpdateSettings={updateSettings}
             onForgetSavedSession={socket.forgetSavedSession}

@@ -75,8 +75,8 @@ class MouseController:
         backend.move(clamped_x, clamped_y)
 
     def move_to(self, x: int, y: int) -> None:
-        clamped_x = max(0, min(10_000, int(x)))
-        clamped_y = max(0, min(10_000, int(y)))
+        clamped_x = max(-20_000, min(20_000, int(x)))
+        clamped_y = max(-20_000, min(20_000, int(y)))
         backend, _ = self._ensure_backend()
         backend.position = (clamped_x, clamped_y)  # type: ignore[attr-defined]
 
