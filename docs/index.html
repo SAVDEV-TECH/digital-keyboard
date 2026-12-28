@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Digital Keyboard — Use Your Phone as a Free Wireless Keyboard, Mouse &amp; Movie Remote</title>
+    <meta
+      name="description"
+      content="Turn any Android or iPhone into a wireless keyboard, trackpad, movie caster, and file bridge for your Windows laptop over Wi-Fi. Free, offline, no Play Store app needed."
+    />
+    <meta property="og:title" content="Digital Keyboard — Free Phone-to-Laptop Wireless Keyboard & Remote" />
+    <meta
+      property="og:description"
+      content="Control your Windows laptop from your phone over Wi-Fi or hotspot. Full-screen keyboard, mouse trackpad, zero-disk movie cast, file sharing &amp; more. 100% free."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="assets/hero-preview.jpg" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2314181b'/%3E%3Crect x='11' y='19' width='42' height='26' rx='5' fill='none' stroke='%236ee7c8' stroke-width='3.5'/%3E%3Crect x='17' y='25' width='6' height='5' rx='1.5' fill='%23f4f6f5'/%3E%3Crect x='26' y='25' width='6' height='5' rx='1.5' fill='%23f4f6f5'/%3E%3Crect x='35' y='25' width='6' height='5' rx='1.5' fill='%23f4f6f5'/%3E%3Crect x='44' y='25' width='3' height='5' rx='1.5' fill='%236ee7c8'/%3E%3Crect x='20' y='34' width='24' height='5' rx='2' fill='%236ee7c8'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand" id="brand-home">
+          <span class="brand-mark" aria-hidden="true">⌨</span>
+          <span>Digital Keyboard</span>
+          <span class="brand-version" id="nav-version">v6.2.0</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="#how-it-works">How to Use It</a>
+          <a href="#phone-app">Save on Phone</a>
+          <a href="#features">What It Does</a>
+          <a href="#faq">Common Questions</a>
+        </nav>
+
+        <a
+          href="https://github.com/SAVDEV-TECH/digital-keyboard/releases/latest/download/DigitalKeyboard.exe"
+          class="header-cta"
+          id="header-download-btn"
+        >
+          Download for Windows
+        </a>
+
+        <button
+          type="button"
+          class="mobile-menu-btn"
+          id="mobile-menu-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+          aria-label="Open navigation menu"
+        >
+          ☰
+        </button>
+      </div>
+
+      <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation">
+        <a href="#how-it-works">How to Use It (4 Steps)</a>
+        <a href="#phone-app">Save as Phone App</a>
+        <a href="#features">What It Does</a>
+        <a href="#faq">Common Questions</a>
+        <a
+          href="https://github.com/SAVDEV-TECH/digital-keyboard/releases/latest/download/DigitalKeyboard.exe"
+          id="mobile-download-link"
+        >
+          Download for Windows (Free)
+        </a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <p class="eyebrow">Free Windows Tool · No Phone Install Needed</p>
+            <h1>Turn your phone into a wireless keyboard, mouse &amp; remote for your laptop.</h1>
+            <p class="hero-lead">
+              Broken laptop keys? Watching a movie from bed? Giving a presentation? Open one tiny
+              file on your Windows laptop, scan the QR code with your phone camera, and start
+              controlling your computer in seconds—no internet data and no Play Store app required.
+            </p>
+
+            <div class="hero-actions">
+              <a
+                href="https://github.com/SAVDEV-TECH/digital-keyboard/releases/latest/download/DigitalKeyboard.exe"
+                class="btn-primary"
+                id="hero-download-btn"
+              >
+                <span>Download for Windows</span>
+                <span id="hero-download-meta">(Free · v6.2.0)</span>
+              </a>
+              <a href="#how-it-works" class="btn-secondary" id="hero-guide-btn">
+                See How It Works
+              </a>
+            </div>
+
+            <div class="hero-meta">
+              <span>✓ Windows 10 &amp; 11</span>
+              <span>✓ Any Android or iPhone</span>
+              <span id="hero-size-note">✓ Single ~30 MB file (no setup wizard)</span>
+              <span>✓ Works offline on Wi-Fi or hotspot</span>
+            </div>
+          </div>
+
+          <div class="hero-media">
+            <figure class="hero-frame" style="margin: 0">
+              <img
+                src="assets/hero-preview.jpg"
+                alt="A smartphone displaying Digital Keyboard next to a Windows laptop showing a QR code pairing card on a wooden desk"
+                width="1440"
+                height="810"
+              />
+              <figcaption class="hero-caption">
+                <span><strong>Works right in your phone browser</strong> — Chrome, Safari, or Edge.</span>
+                <span>Zero storage used on your phone.</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- Plain-English Quick Facts -->
+      <section class="trust-strip" aria-label="Key benefits">
+        <div class="container trust-grid">
+          <div class="trust-item">
+            <strong>No Play Store Download</strong>
+            <p>Nothing to install on your phone. Just scan the QR code and it opens right away.</p>
+          </div>
+          <div class="trust-item">
+            <strong>Uses Zero Internet Data</strong>
+            <p>Runs purely on your local Wi-Fi or phone hotspot—even when you have no mobile data.</p>
+          </div>
+          <div class="trust-item">
+            <strong>Friendly to Low-Storage PCs</strong>
+            <p>One standalone 30 MB file. No extra programs, no installers, and movie casting uses 0 MB of laptop disk.</p>
+          </div>
+          <div class="trust-item">
+            <strong>Protected by a 6-Digit PIN</strong>
+            <p>Only phones you approve can control your laptop, with optional local HTTPS encryption.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step-by-Step Layman Guide -->
+      <section class="section" id="how-it-works">
+        <div class="container">
+          <div class="section-header">
+            <p class="eyebrow">Step-by-Step Setup</p>
+            <h2>How to start using it in under 2 minutes</h2>
+            <p>
+              You do not need any technical background. Follow these four simple steps once, and
+              your phone will reconnect automatically every time after that.
+            </p>
+          </div>
+
+          <ol class="steps-list">
+            <li class="step-card">
+              <span class="step-number">01</span>
+              <h3>Download &amp; open the file on your Windows laptop</h3>
+              <p>
+                Click the green <strong>Download for Windows</strong> button above to download
+                <strong>DigitalKeyboard.exe</strong>, then double-click it to open. A small dark
+                window will appear showing a QR code and a 6-digit PIN.
+              </p>
+              <div class="step-note">
+                <strong>First-time Windows popups:</strong> If Windows says <em>“Windows protected your PC”</em>, click
+                <strong>More info → Run anyway</strong>. If Windows Firewall asks for permission, tick
+                <strong>Private networks</strong> and click <strong>Allow</strong>.
+              </div>
+            </li>
+
+            <li class="step-card">
+              <span class="step-number">02</span>
+              <h3>Put your phone &amp; laptop on the same Wi-Fi</h3>
+              <p>
+                Make sure both your phone and your laptop are connected to the same home Wi-Fi
+                router—or simply turn on your phone’s <strong>Personal Hotspot</strong> and connect
+                your laptop to your phone.
+              </p>
+              <div class="step-note">
+                <strong>Quick tip:</strong> If you use a <strong>VPN</strong> on your phone or laptop, pause it
+                (or allow local network access in your VPN settings) so your phone and laptop can see each other.
+              </div>
+            </li>
+
+            <li class="step-card">
+              <span class="step-number">03</span>
+              <h3>Scan the QR code with your phone camera</h3>
+              <p>
+                Point your phone camera at the QR code shown on your laptop screen and tap the link
+                that pops up (or type the short web address shown under the QR code into Chrome or
+                Safari on your phone).
+              </p>
+              <div class="step-note">
+                <strong>No app store needed:</strong> Your laptop sends the keyboard interface directly to your phone’s
+                browser over Wi-Fi—fast, clean, and always up to date.
+              </div>
+            </li>
+
+            <li class="step-card">
+              <span class="step-number">04</span>
+              <h3>Enter the 6-digit PIN once and start controlling</h3>
+              <p>
+                Type the 6 numbers shown in the laptop window into your phone. Leave
+                <strong>Remember this phone</strong> checked so next time you open the link, your
+                phone connects automatically without asking for the PIN again.
+              </p>
+              <div class="step-note">
+                <strong>Look for the badge:</strong> You’ll see a green <strong>v6.2</strong> tag at the top of your
+                phone screen confirming you are connected and on the latest version.
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- Turn it into a Phone App (Play Store Alternative) -->
+      <section class="section section-muted" id="phone-app">
+        <div class="container">
+          <div class="pwa-card">
+            <div>
+              <p class="eyebrow">No Play Store Required</p>
+              <h2>Pin it to your phone Home Screen so it feels like a real app</h2>
+              <p>
+                You don’t have to wait for the Play Store or App Store. Once Digital Keyboard is
+                open on your phone browser, you can add a 1-tap icon right to your Home Screen in
+                10 seconds—completely free, with full-screen mode and zero ads.
+              </p>
+            </div>
+
+            <div>
+              <div class="platform-tabs" role="tablist" aria-label="Phone operating system">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-android"
+                  class="platform-tab active"
+                  aria-selected="true"
+                  aria-controls="panel-android"
+                >
+                  Android (Chrome)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-iphone"
+                  class="platform-tab"
+                  aria-selected="false"
+                  aria-controls="panel-iphone"
+                >
+                  iPhone (Safari)
+                </button>
+              </div>
+
+              <div id="panel-android" class="pwa-panel" role="tabpanel" aria-labelledby="tab-android">
+                <ol class="pwa-steps">
+                  <li>
+                    <span class="num">1</span>
+                    <span>Open your Digital Keyboard link in <strong>Google Chrome</strong> on your Android phone.</span>
+                  </li>
+                  <li>
+                    <span class="num">2</span>
+                    <span>Tap the <strong>three dots (⋮)</strong> in the top-right corner of Chrome.</span>
+                  </li>
+                  <li>
+                    <span class="num">3</span>
+                    <span>Tap <strong>Add to Home screen</strong> → <strong>Add</strong>. You now have a Digital Keyboard app icon on your phone!</span>
+                  </li>
+                </ol>
+              </div>
+
+              <div id="panel-iphone" class="pwa-panel" role="tabpanel" aria-labelledby="tab-iphone" hidden>
+                <ol class="pwa-steps">
+                  <li>
+                    <span class="num">1</span>
+                    <span>Open your Digital Keyboard link in <strong>Safari</strong> on your iPhone.</span>
+                  </li>
+                  <li>
+                    <span class="num">2</span>
+                    <span>Tap the <strong>Share button (square with an up arrow)</strong> at the bottom of the screen.</span>
+                  </li>
+                  <li>
+                    <span class="num">3</span>
+                    <span>Scroll down and tap <strong>Add to Home Screen</strong> → <strong>Add</strong>. It now opens like a native app!</span>
+                  </li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- What You Can Do (Plain-English Feature Walkthrough) -->
+      <section class="section" id="features">
+        <div class="container">
+          <div class="section-header">
+            <p class="eyebrow">Everything Included for Free</p>
+            <h2>Much more than just a keyboard</h2>
+            <p>
+              Tap a category below to see how everyday tasks become easier from across the room.
+            </p>
+          </div>
+
+          <div class="feature-tabs" role="tablist" aria-label="Feature categories">
+            <button
+              type="button"
+              role="tab"
+              id="ftab-typing"
+              class="feature-tab active"
+              aria-selected="true"
+              aria-controls="fpanel-typing"
+            >
+              Typing &amp; Mouse
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="ftab-movies"
+              class="feature-tab"
+              aria-selected="false"
+              aria-controls="fpanel-movies"
+            >
+              Movies &amp; Audio
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="ftab-files"
+              class="feature-tab"
+              aria-selected="false"
+              aria-controls="fpanel-files"
+            >
+              Files &amp; Live Screen
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="ftab-smart"
+              class="feature-tab"
+              aria-selected="false"
+              aria-controls="fpanel-smart"
+            >
+              Smart Laptop Controls
+            </button>
+          </div>
+
+          <!-- Panel 1: Typing & Mouse -->
+          <div id="fpanel-typing" class="feature-panel" role="tabpanel" aria-labelledby="ftab-typing">
+            <div class="feature-grid">
+              <article class="feature-card">
+                <span class="feature-tag">Type Tab</span>
+                <h3>Live Typing, Voice &amp; Symbols</h3>
+                <p>
+                  Type normally with your phone’s autocorrect, swipe typing, or voice microphone and
+                  watch words appear instantly on your laptop. Includes 1-tap currency &amp; symbol
+                  buttons (₦, $, €, £, arrows, emoji) and a hidden Password mode.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">Full-Screen Keyboard</span>
+                <h3>Wide Laptop Keyboard Mode</h3>
+                <p>
+                  Tap <strong>Open Full-Screen Laptop Keyboard</strong> (and <strong>Wide</strong>)
+                  to turn your entire phone screen into a big 5-row laptop keyboard with Shift,
+                  Caps, Ctrl, Alt, Win, Esc, Tab, and Arrow keys.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">Trackpad Tab</span>
+                <h3>Smooth Wireless Mouse</h3>
+                <p>
+                  Slide one finger to move your laptop cursor, tap to click, scroll with two
+                  fingers, adjust speed, or turn on Drag Lock to highlight text and move windows
+                  comfortably.
+                </p>
+              </article>
+            </div>
+          </div>
+
+          <!-- Panel 2: Movies & Audio -->
+          <div id="fpanel-movies" class="feature-panel" role="tabpanel" aria-labelledby="ftab-movies" hidden>
+            <div class="feature-grid">
+              <article class="feature-card">
+                <span class="feature-tag">More → Cast</span>
+                <h3>Watch Phone Movies on Your Laptop</h3>
+                <p>
+                  Pick any movie saved on your phone (MP4, WebM, MOV) and stream it straight to a
+                  full-screen Cinema Player on your laptop with sound. Uses <strong>0 MB of laptop
+                  disk space</strong> and lets you play, pause, skip ±10s, or watch on both screens.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">More → Media</span>
+                <h3>Exact Volume Slider &amp; Remotes</h3>
+                <p>
+                  Slide your laptop’s exact master volume from 0% to 100%, mute instantly, or switch
+                  between ready-made remotes for YouTube, VLC/Video players, and your web browser.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">More → Slides</span>
+                <h3>Presentation Clicker</h3>
+                <p>
+                  Walk around the room during a school or office presentation with oversized Next
+                  Slide, Previous Slide, Start Slideshow, and Blackout buttons right in your hand.
+                </p>
+              </article>
+            </div>
+          </div>
+
+          <!-- Panel 3: Files & Live Screen -->
+          <div id="fpanel-files" class="feature-panel" role="tabpanel" aria-labelledby="ftab-files" hidden>
+            <div class="feature-grid">
+              <article class="feature-card">
+                <span class="feature-tag">More → Files</span>
+                <h3>Two-Way File Sharing (No Cable)</h3>
+                <p>
+                  Send photos, documents, or recordings from your phone straight into your laptop’s
+                  Downloads folder—or browse your laptop’s Downloads, Desktop, Documents, and
+                  Pictures to download files back to your phone.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">More → Screen</span>
+                <h3>See Your Laptop Screen &amp; Tap to Click</h3>
+                <p>
+                  View a live preview of your laptop screen right on your phone. Switch between
+                  multiple monitors, zoom in up to 2×, and tap directly on buttons to click or
+                  double-click them.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">More → Clip</span>
+                <h3>Two-Way Clipboard &amp; History</h3>
+                <p>
+                  Copy a link or paragraph on your phone and paste it on your laptop in one tap—or
+                  grab text from your laptop’s clipboard. Keeps your last 15 copied items handy.
+                </p>
+              </article>
+            </div>
+          </div>
+
+          <!-- Panel 4: Smart Laptop Controls -->
+          <div id="fpanel-smart" class="feature-panel" role="tabpanel" aria-labelledby="ftab-smart" hidden>
+            <div class="feature-grid">
+              <article class="feature-card">
+                <span class="feature-tag">More → System</span>
+                <h3>Sleep Timer &amp; Find My Laptop</h3>
+                <p>
+                  Falling asleep to a movie? Set a 15, 30, 60, or 90-minute Sleep or Shutdown timer
+                  with 1-tap cancel. Misplaced your laptop in the house? Tap <strong>Ring
+                  Laptop</strong> to chime its speakers or send a popup note to its screen.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">Header &amp; Quick Bar</span>
+                <h3>Privacy Shield &amp; 4-Button Quick Bar</h3>
+                <p>
+                  Tap the <strong>🛡 Privacy Boss Key</strong> in the top corner to instantly mute
+                  audio and hide every open window. Customize the 4-button Quick-Action Bar right
+                  under the header for your favorite 1-tap shortcuts.
+                </p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-tag">More → Macro &amp; Apps</span>
+                <h3>One-Tap Workflows &amp; App Launcher</h3>
+                <p>
+                  Open YouTube links or launch Windows apps (Browser, Calculator, Notepad, Explorer,
+                  VS Code) from your phone, or chain multiple steps into 1-tap Macro Workflows with
+                  JSON backup.
+                </p>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Privacy & Trust -->
+      <section class="section section-muted" aria-labelledby="safety-heading">
+        <div class="container">
+          <div class="section-header">
+            <p class="eyebrow">Private by Design</p>
+            <h2 id="safety-heading">Your typing and files never leave your room</h2>
+            <p>
+              Digital Keyboard does not use cloud servers, accounts, subscriptions, or tracking.
+            </p>
+          </div>
+
+          <div class="safety-grid">
+            <div class="safety-item">
+              <h3>100% Local Network Only</h3>
+              <p>
+                Everything travels directly between your phone and your laptop over your home Wi-Fi
+                or hotspot. Nothing is uploaded to the internet.
+              </p>
+            </div>
+            <div class="safety-item">
+              <h3>You Stay in Full Control</h3>
+              <p>
+                A fresh 6-digit PIN locks out guessers after 5 wrong tries, only one phone can
+                control your PC at a time, and you can disconnect or forget saved phones anytime.
+              </p>
+            </div>
+            <div class="safety-item">
+              <h3>Open-Source &amp; Free Forever</h3>
+              <p>
+                Every single line of code is public on GitHub and built automatically by GitHub
+                Actions. No hidden fees, no ads, and no trial limits.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Layman FAQ & Troubleshooting -->
+      <section class="section" id="faq">
+        <div class="container">
+          <div class="section-header">
+            <p class="eyebrow">Helpful Answers</p>
+            <h2>Common questions &amp; quick fixes</h2>
+            <p>Plain answers to the most common things people ask on their first day.</p>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>Why isn’t it on Google Play Store? Do I need to install anything on my phone?</summary>
+              <div class="faq-body">
+                <p>
+                  You don’t need to install any phone app at all! Digital Keyboard works as a web
+                  app served directly from your laptop over Wi-Fi. That means it takes
+                  <strong>0 MB of storage on your phone</strong>, works on both Android and iPhone,
+                  and updates automatically the moment you update your laptop file.
+                </p>
+                <p>
+                  If you want an app icon on your phone screen, just follow the 3-step
+                  <a href="#phone-app">Add to Home Screen</a> guide above.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>The link won’t open on my phone — how do I fix it?</summary>
+              <div class="faq-body">
+                <p>Three quick things solve this 99% of the time:</p>
+                <p>
+                  <strong>1. Turn off your VPN</strong> on both your phone and laptop (VPNs block
+                  local Wi-Fi addresses like <code>192.168.x.x</code>).
+                </p>
+                <p>
+                  <strong>2. Use the exact same Wi-Fi or phone hotspot</strong> on both devices, and
+                  scan the current QR code in the laptop window (your laptop’s Wi-Fi IP can change
+                  after reconnecting).
+                </p>
+                <p>
+                  <strong>3. Allow Windows Firewall once:</strong> Open Windows Terminal (Admin) and
+                  run this command so Windows never blocks Digital Keyboard:
+                </p>
+                <div class="code-row">
+                  <code id="cmd-firewall">netsh advfirewall firewall add rule name="Digital Keyboard" dir=in action=allow protocol=TCP localport=8765,8766</code>
+                  <button type="button" class="copy-btn" data-copy-target="cmd-firewall">Copy</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>Windows showed “Windows protected your PC” — is it safe?</summary>
+              <div class="faq-body">
+                <p>
+                  Yes. Windows SmartScreen shows that blue warning for almost any free indie
+                  <code>.exe</code> that hasn’t paid hundreds of dollars a year for a corporate code
+                  signing certificate. Click <strong>More info → Run anyway</strong>. The complete
+                  source code and automated build logs are open for anyone to inspect on GitHub.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>Will watching a movie from my phone fill up my laptop’s storage?</summary>
+              <div class="faq-body">
+                <p>
+                  No! Under <strong>More → Cast</strong>, Digital Keyboard streams your phone’s
+                  movie directly into your laptop’s browser memory in small 1 MB pieces as you watch
+                  — <strong>0 MB is saved to your laptop’s hard drive</strong>, even for a 2 GB
+                  movie.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>How do I update to a newer version later?</summary>
+              <div class="faq-body">
+                <p>
+                  1. Close any older running copy on your laptop (fastest way: press
+                  <strong>Win + R</strong>, paste the command below, and hit Enter):
+                </p>
+                <div class="code-row">
+                  <code id="cmd-kill">taskkill /F /IM DigitalKeyboard.exe</code>
+                  <button type="button" class="copy-btn" data-copy-target="cmd-kill">Copy</button>
+                </div>
+                <p style="margin-top: 10px">
+                  2. Delete the old <code>DigitalKeyboard.exe</code> and download the latest one
+                  from this page.<br />
+                  3. Double-click the new file and refresh your phone browser—you’ll see the new
+                  version number right at the top of your phone screen!
+                </p>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Download CTA -->
+      <section class="section" style="padding-top: 0">
+        <div class="container">
+          <div class="download-band">
+            <div>
+              <h2>Ready to control your laptop from your phone?</h2>
+              <p>
+                Download the single Windows file now—free, lightweight, and ready to pair in
+                seconds.
+              </p>
+            </div>
+            <div class="download-actions">
+              <a
+                href="https://github.com/SAVDEV-TECH/digital-keyboard/releases/latest/download/DigitalKeyboard.exe"
+                class="btn-primary"
+                id="footer-download-btn"
+              >
+                <span>Download DigitalKeyboard.exe</span>
+                <span id="footer-download-meta">(v6.2.0)</span>
+              </a>
+              <a
+                href="https://github.com/SAVDEV-TECH/digital-keyboard/releases"
+                class="btn-secondary"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View All Releases
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>Built by <strong>SAVDEV-TECH</strong> · Free &amp; Open-Source</span>
+        <div class="footer-links">
+          <a
+            href="https://github.com/SAVDEV-TECH/digital-keyboard"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Source
+          </a>
+          <a
+            href="https://github.com/SAVDEV-TECH/digital-keyboard/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Release Notes
+          </a>
+          <a
+            href="https://github.com/SAVDEV-TECH/digital-keyboard/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Report a Problem
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>
