@@ -15,6 +15,14 @@ web/out/
 web/.env*.local
 *.tsbuildinfo
 
+# Android / Gradle
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+*.jks
+*.keystore
+
 # OS / Editor
 .DS_Store
 Thumbs.db

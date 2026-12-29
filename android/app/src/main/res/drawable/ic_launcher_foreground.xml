@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sleek keyboard chassis outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#34D399"
+        android:strokeWidth="3.8"
+        android:pathData="M27,36 L81,36 Q87,36 87,42 L87,66 Q87,72 81,72 L27,72 Q21,72 21,66 L21,42 Q21,36 27,36 Z" />
+    <!-- Top keycaps -->
+    <path android:fillColor="#F4F4F5" android:pathData="M28,44h9v7h-9z" />
+    <path android:fillColor="#F4F4F5" android:pathData="M41,44h9v7h-9z" />
+    <path android:fillColor="#F4F4F5" android:pathData="M54,44h9v7h-9z" />
+    <path android:fillColor="#F4F4F5" android:pathData="M67,44h13v7h-13z" />
+    <!-- Bottom spacebar + accent key -->
+    <path android:fillColor="#F4F4F5" android:pathData="M28,56h9v7h-9z" />
+    <path android:fillColor="#10B981" android:pathData="M41,56h27v7h-27z" />
+    <path android:fillColor="#34D399" android:pathData="M71,56h9v7h-9z" />
+</vector>

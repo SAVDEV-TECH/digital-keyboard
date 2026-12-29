@@ -979,7 +979,7 @@ def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
                 await phone_ws.send(json.dumps({"type": "auth", "pin": "616161"}))
                 auth_msg = json.loads(await phone_ws.recv())
                 assert auth_msg["ok"] is True
-                assert auth_msg.get("agent_version") == "6.3.0"
+                assert auth_msg.get("agent_version") == "6.4.0"
                 token = auth_msg["token"]
                 headers = {"Authorization": f"Bearer {token}"}
 

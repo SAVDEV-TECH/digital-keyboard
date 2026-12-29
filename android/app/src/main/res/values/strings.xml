@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Digital Keyboard</string>
+    <string name="app_subtitle">Wireless Keyboard, Mouse &amp; Movie Remote for Windows</string>
+    <string name="scan_qr_button">Scan Laptop QR Code</string>
+    <string name="manual_hint">Or type laptop address (e.g. 192.168.1.25:8765)</string>
+    <string name="connect_button">Connect</string>
+    <string name="saved_laptops_title">SAVED LAPTOPS</string>
+    <string name="no_saved_laptops">No laptops saved yet. Scan the QR code shown in DigitalKeyboard.exe on your Windows PC.</string>
+    <string name="how_to_title">HOW TO CONNECT (3 EASY STEPS)</string>
+    <string name="how_to_steps">1. Open DigitalKeyboard.exe on your Windows laptop.\n2. Put your phone and laptop on the same Wi-Fi or phone hotspot (pause any VPN).\n3. Tap Scan Laptop QR Code above and enter the 6-digit PIN once.</string>
+    <string name="get_windows_app">Get Windows App (Free)</string>
+    <string name="privacy_policy">Privacy Policy</string>
+    <string name="website_url">https://savdev-tech.github.io/digital-keyboard/</string>
+    <string name="privacy_url">https://savdev-tech.github.io/digital-keyboard/privacy.html</string>
+</resources>
