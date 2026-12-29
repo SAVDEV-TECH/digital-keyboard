@@ -45,7 +45,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "6.2.0"
+AGENT_VERSION = "6.3.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 

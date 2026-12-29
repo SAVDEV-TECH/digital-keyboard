@@ -42,6 +42,7 @@ const QUICK_ACTION_MAP = new Map(QUICK_ACTION_CATALOG.map((a) => [a.id, a]));
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("type");
   const [isTypingFullscreen, setIsTypingFullscreen] = useState<boolean>(false);
+  const [isTrackpadFullscreen, setIsTrackpadFullscreen] = useState<boolean>(false);
   const [heldModifiers, setHeldModifiers] =
     useState<Record<ModifierKeyName, boolean>>(INITIAL_MODIFIERS);
   const { settings, updateSettings } = useAppSettings();
@@ -118,7 +119,10 @@ export default function HomePage() {
   const pinnedActions = settings.quickBar
     .map((id) => QUICK_ACTION_MAP.get(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a));
-  const fullscreenActive = activeTab === "type" && isTypingFullscreen;
+  const fullscreenActive =
+    (activeTab === "type" && isTypingFullscreen) ||
+    (activeTab === "trackpad" && isTrackpadFullscreen);
+  const fullHeightTab = activeTab === "type" || activeTab === "trackpad";
   const versionMismatch =
     Boolean(socket.agentVersion) && socket.agentVersion !== WEB_APP_VERSION;
 
@@ -129,7 +133,7 @@ export default function HomePage() {
         fullscreenActive ? "fixed inset-0 z-50 max-w-none" : "max-w-lg"
       }`}
     >
-      {/* Top status bar (hidden in Fullscreen Typing Mode) */}
+      {/* Top status bar (hidden in Fullscreen Mode) */}
       {!fullscreenActive && (
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -230,7 +234,7 @@ export default function HomePage() {
         </button>
       )}
 
-      {/* V6: Customizable Quick-Action Bar (hidden in Fullscreen Typing Mode) */}
+      {/* V6: Customizable Quick-Action Bar (hidden in Fullscreen Mode) */}
       {!fullscreenActive && settings.showQuickBar && pinnedActions.length > 0 && (
         <div
           aria-label="Quick actions bar"
@@ -252,10 +256,16 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Active tab content */}
+      {/* Active tab content — flex-col guarantees Trackpad & Type fill 100% height on mobile */}
       <main
-        className={`min-h-0 flex-1 overflow-y-auto ${
-          fullscreenActive ? "p-2" : "p-3"
+        className={`flex min-h-0 flex-1 flex-col ${
+          fullHeightTab ? "overflow-hidden" : "overflow-y-auto"
+        } ${
+          activeTab === "trackpad"
+            ? "p-1.5"
+            : fullscreenActive
+              ? "p-2"
+              : "p-3"
         }`}
       >
         {activeTab === "type" && (
@@ -282,6 +292,8 @@ export default function HomePage() {
             send={socket.send}
             naturalScroll={settings.naturalScroll}
             tapToClick={settings.tapToClick}
+            isFullscreen={isTrackpadFullscreen}
+            onSetFullscreen={setIsTrackpadFullscreen}
           />
         )}
         {activeTab === "more" && (
@@ -312,7 +324,7 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Bottom tab bar (hidden in Fullscreen Typing Mode) */}
+      {/* Bottom tab bar (hidden in Fullscreen Mode) */}
       {!fullscreenActive && (
         <nav
           aria-label="Primary tabs"
@@ -330,6 +342,9 @@ export default function HomePage() {
                   setActiveTab(tab.id);
                   if (tab.id !== "type") {
                     setIsTypingFullscreen(false);
+                  }
+                  if (tab.id !== "trackpad") {
+                    setIsTrackpadFullscreen(false);
                   }
                 }}
                 className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition-colors active:scale-95 ${

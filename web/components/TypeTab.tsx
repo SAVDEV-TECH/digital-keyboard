@@ -493,7 +493,7 @@ export function TypeTab({
   return (
     <section
       aria-label="Type tab"
-      className="flex h-full flex-col gap-2 overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden"
     >
       {/* Mode switcher: Live / Compose / Full Keys + Voice + Rotate/Fullscreen toggle */}
       <div className="flex shrink-0 items-center justify-between gap-1.5">
