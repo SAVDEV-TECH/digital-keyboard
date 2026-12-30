@@ -11,17 +11,20 @@ from PIL import Image, ImageTk
 
 @dataclass(frozen=True)
 class UIEvent:
-    kind: str  # "connected" | "disconnected" | "notice" | "pin" | "devices" | "show" | "quit" | "autostart"
+    kind: str  # "connected" | "disconnected" | "notice" | "pin" | "devices" | "show" | "quit" | "autostart" | "update_available" | "update_progress"
     client_ip: str = ""
     device_name: str = ""
     message: str = ""
     pin: str = ""
     device_names: tuple[str, ...] = ()
     autostart_enabled: bool | None = None
+    update_version: str = ""
+    update_url: str = ""
+    update_progress: int | None = None
 
 
 class AgentWindow:
-    """Tkinter desktop window displaying QR code, HTTPS toggle, PIN, remembered phones, downloads, and controls."""
+    """Tkinter desktop window displaying top auto-update banner, QR code, HTTPS toggle, PIN, remembered phones, downloads, and controls."""
 
     def __init__(
         self,
@@ -38,6 +41,7 @@ class AgentWindow:
         on_open_downloads: Callable[[], None] | None = None,
         on_forget_all: Callable[[], int] | None = None,
         on_toggle_autostart: Callable[[bool], bool] | None = None,
+        on_apply_update: Callable[[str], None] | None = None,
         initial_devices: list[str] | None = None,
         autostart_supported: bool = False,
         initial_autostart: bool = False,
@@ -57,15 +61,18 @@ class AgentWindow:
         self._on_open_downloads = on_open_downloads
         self._on_forget_all = on_forget_all
         self._on_toggle_autostart = on_toggle_autostart
+        self._on_apply_update = on_apply_update
         self._minimize_to_tray = minimize_to_tray
         self._events: queue.Queue[UIEvent] = queue.Queue()
         self._closing = False
+        self._pending_update_url: str = ""
+        self._updating_now: bool = False
 
         use_https_now = bool(initial_prefer_https and https_url)
         initial_url = https_url if (use_https_now and https_url) else url
 
         self.root = tk.Tk()
-        self.root.title("Digital Keyboard Agent v6.4")
+        self.root.title("Digital Keyboard Agent v6.5")
         self.root.configure(bg="#09090b")
         self.root.resizable(False, False)
         self.root.protocol(
@@ -77,15 +84,52 @@ class AgentWindow:
 
         container = tk.Frame(self.root, bg="#09090b", padx=22, pady=16)
         container.pack(fill="both", expand=True)
+        self._container = container
+
+        # Top Auto-Update Banner (hidden until a newer GitHub Release is detected)
+        self._update_banner = tk.Frame(
+            container,
+            bg="#064e3b",
+            highlightbackground="#10b981",
+            highlightthickness=1,
+            padx=10,
+            pady=8,
+        )
+        self._update_label = tk.Label(
+            self._update_banner,
+            text="",
+            font=("Segoe UI", 9, "bold"),
+            fg="#ecfdf5",
+            bg="#064e3b",
+            anchor="w",
+        )
+        self._update_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self._update_btn = tk.Button(
+            self._update_banner,
+            text="Update Now",
+            command=self._handle_apply_update,
+            font=("Segoe UI", 9, "bold"),
+            fg="#ffffff",
+            bg="#10b981",
+            activebackground="#059669",
+            activeforeground="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=3,
+            cursor="hand2",
+        )
+        self._update_btn.pack(side="right")
 
         # Header
-        tk.Label(
+        self._header_label = tk.Label(
             container,
-            text="Digital Keyboard v6.4",
+            text="Digital Keyboard v6.5",
             font=("Segoe UI", 15, "bold"),
             fg="#f4f4f5",
             bg="#09090b",
-        ).pack(anchor="center")
+        )
+        self._header_label.pack(anchor="center")
 
         tk.Label(
             container,
@@ -491,6 +535,31 @@ class AgentWindow:
             self._update_devices_display(ev.device_names)
         elif ev.kind == "autostart" and ev.autostart_enabled is not None:
             self._autostart_var.set(ev.autostart_enabled)
+        elif ev.kind == "update_available":
+            self._pending_update_url = ev.update_url
+            self._updating_now = False
+            self._update_label.configure(text=f"Update v{ev.update_version} is ready!")
+            self._update_btn.configure(text="Update Now", state="normal", bg="#10b981")
+            if not self._update_banner.winfo_ismapped():
+                self._update_banner.pack(
+                    before=self._header_label,
+                    fill="x",
+                    pady=(0, 10),
+                )
+        elif ev.kind == "update_progress":
+            if ev.update_progress is not None:
+                self._update_label.configure(
+                    text=ev.message or f"Downloading update… {ev.update_progress}%"
+                )
+                self._update_btn.configure(
+                    text=f"{ev.update_progress}%",
+                    state="disabled",
+                    bg="#047857",
+                )
+            else:
+                self._updating_now = False
+                self._update_label.configure(text=ev.message or "Update failed. Try again.")
+                self._update_btn.configure(text="Retry", state="normal", bg="#10b981")
         elif ev.kind == "show":
             self.root.deiconify()
             self.root.lift()
@@ -500,6 +569,14 @@ class AgentWindow:
                 pass
         elif ev.kind == "quit":
             self._handle_stop()
+
+    def _handle_apply_update(self) -> None:
+        if self._updating_now or not self._pending_update_url or self._on_apply_update is None:
+            return
+        self._updating_now = True
+        self._update_label.configure(text="Starting automatic update…")
+        self._update_btn.configure(text="0%", state="disabled", bg="#047857")
+        self._on_apply_update(self._pending_update_url)
 
     def _handle_hide_to_tray(self) -> None:
         self.root.withdraw()

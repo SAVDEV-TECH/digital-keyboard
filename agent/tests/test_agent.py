@@ -979,7 +979,7 @@ def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
                 await phone_ws.send(json.dumps({"type": "auth", "pin": "616161"}))
                 auth_msg = json.loads(await phone_ws.recv())
                 assert auth_msg["ok"] is True
-                assert auth_msg.get("agent_version") == "6.4.0"
+                assert auth_msg.get("agent_version") == "6.5.0"
                 token = auth_msg["token"]
                 headers = {"Authorization": f"Bearer {token}"}
 
@@ -1073,5 +1073,118 @@ def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
     finally:
         server.should_exit = True
         srv_thread.join(timeout=3.0)
+
+
+def test_v6_5_windows_auto_updater_and_api_apply(tmp_path: Path):
+    from updates import (
+        UpdateChecker,
+        build_windows_updater_script,
+        is_trusted_release_url,
+    )
+
+    # Trusted URL validation
+    assert is_trusted_release_url(
+        "https://github.com/SAVDEV-TECH/digital-keyboard/releases/download/v6.5.0/DigitalKeyboard.exe"
+    )
+    assert is_trusted_release_url(
+        "https://objects.githubusercontent.com/github-production-release-asset/999"
+    )
+    assert not is_trusted_release_url(
+        "http://github.com/SAVDEV-TECH/digital-keyboard/releases/download/v6.5.0/DigitalKeyboard.exe"
+    )
+    assert not is_trusted_release_url(
+        "https://github.com/someone-else/other/releases/download/v1.0/app.exe"
+    )
+    assert not is_trusted_release_url("https://evil.example.com/DigitalKeyboard.exe")
+
+    # Updater script generation
+    fake_exe = tmp_path / "DigitalKeyboard.exe"
+    fake_exe.write_bytes(b"MZ" + b"\x00" * 100)
+    staged_exe = tmp_path / "DigitalKeyboard.exe.update.tmp"
+    script_text = build_windows_updater_script(
+        pid=12345,
+        current_exe=fake_exe,
+        staged_exe=staged_exe,
+    )
+    assert "set PID=12345" in script_text
+    assert 'move /Y "%STAGED%" "%TARGET%"' in script_text
+    assert 'start "" "%TARGET%"' in script_text
+    assert 'del "%~f0"' in script_text
+
+    # Reject untrusted URL
+    launched_scripts: list[Path] = []
+    progress_ticks: list[int] = []
+
+    def fake_bad_download(_url: str, dest: Path, cb):
+        dest.write_bytes(b"NOT_A_PE_FILE" * 100)
+        if cb:
+            cb(100)
+        return dest.stat().st_size
+
+    checker_bad = UpdateChecker(
+        current_version="6.4.0",
+        downloader=fake_bad_download,
+        script_launcher=lambda p: launched_scripts.append(p),
+        min_exe_bytes=64,
+    )
+    ok_untrusted, msg_untrusted = checker_bad.apply_windows_update(
+        "https://evil.example.com/bad.exe",
+        current_exe=fake_exe,
+        force_frozen_check=False,
+    )
+    assert not ok_untrusted and "untrusted" in msg_untrusted.lower()
+
+    # Reject non-PE header and clean up staged file
+    ok_bad_pe, msg_bad_pe = checker_bad.apply_windows_update(
+        "https://github.com/SAVDEV-TECH/digital-keyboard/releases/download/v6.5.0/DigitalKeyboard.exe",
+        current_exe=fake_exe,
+        force_frozen_check=False,
+    )
+    assert not ok_bad_pe and "valid windows executable" in msg_bad_pe.lower()
+    assert not staged_exe.exists()
+    assert launched_scripts == []
+
+    # Succeed with valid MZ executable payload
+    def fake_good_download(_url: str, dest: Path, cb):
+        payload = b"MZ" + b"\x90" * 1024
+        dest.write_bytes(payload)
+        if cb:
+            cb(50)
+            cb(100)
+        return len(payload)
+
+    checker_good = UpdateChecker(
+        current_version="6.4.0",
+        downloader=fake_good_download,
+        script_launcher=lambda p: launched_scripts.append(p),
+        min_exe_bytes=64,
+    )
+    ok_good, _ = checker_good.apply_windows_update(
+        "https://github.com/SAVDEV-TECH/digital-keyboard/releases/download/v6.5.0/DigitalKeyboard.exe",
+        current_exe=fake_exe,
+        on_progress=lambda pct: progress_ticks.append(pct),
+        force_frozen_check=False,
+    )
+    assert ok_good is True
+    assert progress_ticks == [50, 100]
+    assert len(launched_scripts) == 1
+    assert launched_scripts[0].exists()
+    launched_scripts[0].unlink(missing_ok=True)
+
+    # HTTP /api/update-apply enforces Bearer auth and returns 400 when not frozen Windows .exe
+    env = make_test_stack(pin="656565")
+    client = TestClient(env["app"])
+    assert client.post("/api/update-apply").status_code == 401
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "pin": "656565"})
+        token = ws.receive_json()["token"]
+    apply_resp = client.post(
+        "/api/update-apply",
+        headers={"Authorization": f"Bearer {token}"},
+        json={},
+    )
+    assert apply_resp.status_code == 400
+    assert "packaged windows" in apply_resp.json()["message"].lower()
+
 
 

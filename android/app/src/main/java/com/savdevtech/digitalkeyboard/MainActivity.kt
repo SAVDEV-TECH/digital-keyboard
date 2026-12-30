@@ -2,12 +2,16 @@ package com.savdevtech.digitalkeyboard
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -16,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -23,6 +28,22 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var store: SavedLaptopsStore
+    private var availableUpdate: ReleaseUpdate? = null
+    private var isDownloadingUpdate = false
+    private var pendingInstallAfterPermission = false
+
+    private val installPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (!pendingInstallAfterPermission) return@registerForActivityResult
+            pendingInstallAfterPermission = false
+            val update = availableUpdate ?: return@registerForActivityResult
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                startApkDownloadAndInstall(update)
+            } else {
+                binding.updateBannerSubtitle.text =
+                    "Enable \"Allow from this source\" to install updates automatically."
+            }
+        }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents
@@ -48,6 +69,10 @@ class MainActivity : AppCompatActivity() {
 
         store = SavedLaptopsStore(this)
         binding.versionBadge.text = "v${BuildConfig.VERSION_NAME}"
+
+        binding.updateNowButton.setOnClickListener {
+            handleUpdateNowTapped()
+        }
 
         binding.scanQrButton.setOnClickListener {
             hideStatus()
@@ -83,11 +108,141 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderSavedLaptops()
+        checkAppUpdatesInBackground()
     }
 
     override fun onResume() {
         super.onResume()
         renderSavedLaptops()
+    }
+
+    private fun checkAppUpdatesInBackground() {
+        lifecycleScope.launch {
+            val update = withContext(Dispatchers.IO) {
+                AppUpdater.cleanOldUpdateApks(cacheDir)
+                AppUpdater.checkLatestUpdate(BuildConfig.VERSION_NAME)
+            }
+            if (update != null && !isFinishing && !isDestroyed) {
+                availableUpdate = update
+                binding.updateBannerTitle.text = "Update v${update.latestVersion} is ready!"
+                binding.updateBannerSubtitle.text = if (BuildConfig.ENABLE_IN_APP_INSTALL && !update.apkDownloadUrl.isNullOrBlank()) {
+                    "You have v${BuildConfig.VERSION_NAME} · Tap Update Now to install"
+                } else {
+                    "You have v${BuildConfig.VERSION_NAME} · Tap Update Now to get it"
+                }
+                binding.updateNowButton.text = "Update Now"
+                binding.updateNowButton.isEnabled = true
+                binding.updateProgressBar.visibility = View.GONE
+                binding.updateBanner.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun handleUpdateNowTapped() {
+        val update = availableUpdate ?: return
+        if (isDownloadingUpdate) return
+
+        // Play Store flavor opens Google Play (or releases page fallback) without REQUEST_INSTALL_PACKAGES
+        if (!BuildConfig.ENABLE_IN_APP_INSTALL || update.apkDownloadUrl.isNullOrBlank()) {
+            val marketIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("market://details?id=${BuildConfig.APPLICATION_ID}"),
+            )
+            try {
+                startActivity(marketIntent)
+            } catch (_: Exception) {
+                openExternalUrl(update.releaseUrl)
+            }
+            return
+        }
+
+        // Direct APK flavor: ensure Android 8+ install permission is granted, then download & launch installer
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallAfterPermission = true
+            binding.updateBannerSubtitle.text =
+                "Allow installing updates from Digital Keyboard, then press Back to continue…"
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            )
+            try {
+                installPermissionLauncher.launch(permIntent)
+            } catch (_: Exception) {
+                pendingInstallAfterPermission = false
+                openExternalUrl(update.releaseUrl)
+            }
+            return
+        }
+
+        startApkDownloadAndInstall(update)
+    }
+
+    private fun startApkDownloadAndInstall(update: ReleaseUpdate) {
+        val apkUrl = update.apkDownloadUrl ?: run {
+            openExternalUrl(update.releaseUrl)
+            return
+        }
+        isDownloadingUpdate = true
+        binding.updateNowButton.isEnabled = false
+        binding.updateNowButton.text = "0%"
+        binding.updateBannerSubtitle.text = "Downloading v${update.latestVersion}…"
+        binding.updateProgressBar.visibility = View.VISIBLE
+        binding.updateProgressBar.isIndeterminate = false
+        binding.updateProgressBar.progress = 0
+
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val destFile = File(File(cacheDir, "updates"), "DigitalKeyboard-update.apk")
+                    AppUpdater.downloadApk(apkUrl, destFile) { pct ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                binding.updateProgressBar.progress = pct
+                                binding.updateNowButton.text = "$pct%"
+                                binding.updateBannerSubtitle.text =
+                                    "Downloading v${update.latestVersion} ($pct%)…"
+                            }
+                        }
+                    }
+                }
+            }
+
+            isDownloadingUpdate = false
+            if (isFinishing || isDestroyed) return@launch
+
+            result.onSuccess { apkFile ->
+                binding.updateProgressBar.progress = 100
+                binding.updateBannerSubtitle.text = "Opening installer for v${update.latestVersion}…"
+                binding.updateNowButton.text = "Install"
+                binding.updateNowButton.isEnabled = true
+                launchApkInstaller(apkFile)
+            }.onFailure { err ->
+                binding.updateProgressBar.visibility = View.GONE
+                binding.updateNowButton.text = "Retry"
+                binding.updateNowButton.isEnabled = true
+                binding.updateBannerSubtitle.text =
+                    "Download failed (${err.message ?: "check internet"}). Tap Retry."
+            }
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+        } catch (err: Exception) {
+            binding.updateBannerSubtitle.text =
+                "Could not open installer (${err.message ?: "unknown error"})."
+        }
     }
 
     private fun handleManualConnect() {

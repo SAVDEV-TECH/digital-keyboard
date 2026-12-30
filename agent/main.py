@@ -45,7 +45,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "6.4.0"
+AGENT_VERSION = "6.5.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -641,6 +641,63 @@ def create_app(controller: AgentController | None = None) -> FastAPI:
             )
         result = await asyncio.to_thread(agent.updates.check)
         return JSONResponse(status_code=200, content=result)
+
+    @app.post("/api/update-apply")
+    async def apply_update_endpoint(request: Request) -> JSONResponse:
+        if not _require_auth(request):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "message": "Authentication required"},
+            )
+        info = await asyncio.to_thread(agent.updates.check)
+        download_url = info.get("download_url")
+        if not info.get("ok") or not info.get("update_available") or not isinstance(download_url, str):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "message": info.get("message") or "No newer Windows release is available.",
+                },
+            )
+        if not agent.updates.can_self_update():
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "message": "Automatic laptop self-update works inside the packaged Windows DigitalKeyboard.exe.",
+                    "download_url": download_url,
+                },
+            )
+
+        def _bg_apply() -> None:
+            def _on_prog(pct: int) -> None:
+                agent.emit_ui(
+                    UIEvent(
+                        kind="update_progress",
+                        update_progress=pct,
+                        message=f"Downloading v{info.get('latest_version')}… {pct}%",
+                    )
+                )
+
+            ok, msg = agent.updates.apply_windows_update(
+                download_url,
+                on_progress=_on_prog,
+            )
+            if ok:
+                agent.emit_ui(UIEvent(kind="notice", message=msg))
+                agent.emit_ui(UIEvent(kind="quit"))
+            else:
+                agent.emit_ui(UIEvent(kind="update_progress", update_progress=None, message=msg))
+
+        threading.Thread(target=_bg_apply, daemon=True).start()
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "latest_version": info.get("latest_version"),
+                "message": f"Downloading v{info.get('latest_version')} on your laptop — Digital Keyboard will restart automatically in a few seconds.",
+            },
+        )
 
     @app.post("/api/upload")
     async def upload_file(request: Request) -> JSONResponse:
@@ -1506,6 +1563,40 @@ def run_with_gui(
         else:
             _stop()
 
+    def _apply_update(download_url: str) -> None:
+        def _worker() -> None:
+            win = window_holder.get("window")
+
+            def _on_prog(pct: int) -> None:
+                if win is not None:
+                    win.push_event(
+                        UIEvent(
+                            kind="update_progress",
+                            update_progress=pct,
+                            message=f"Downloading update… {pct}%",
+                        )
+                    )
+
+            ok, msg = agent.updates.apply_windows_update(
+                download_url,
+                on_progress=_on_prog,
+            )
+            if ok:
+                if win is not None:
+                    win.push_event(UIEvent(kind="notice", message=msg))
+                    win.request_quit()
+            else:
+                if win is not None:
+                    win.push_event(
+                        UIEvent(
+                            kind="update_progress",
+                            update_progress=None,
+                            message=msg,
+                        )
+                    )
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     tray = TrayController(
         on_show=_show_window,
         on_copy_url=lambda: _copy_to_clipboard(active_url_holder["url"], "URL"),
@@ -1539,6 +1630,7 @@ def run_with_gui(
         on_new_pin=_new_pin,
         on_forget_all=_forget_all,
         on_toggle_autostart=_set_autostart,
+        on_apply_update=_apply_update,
         on_stop=_stop,
     )
     window_holder["window"] = window
@@ -1559,10 +1651,32 @@ def run_with_gui(
                 kind="notice",
                 message=(
                     f"Port {port} is already in use by an older Digital Keyboard! "
-                    "Close older copies in Task Manager (or run: taskkill /F /IM DigitalKeyboard.exe)."
+                    "Close older copies in Task Manager (or run: taskkill /F /IM DigitalKeyboard*.exe)."
                 ),
             )
         )
+
+    def _check_updates_in_background() -> None:
+        try:
+            info = agent.updates.check()
+            if info.get("ok") and info.get("update_available") and info.get("download_url"):
+                latest = str(info.get("latest_version") or "")
+                window.push_event(
+                    UIEvent(
+                        kind="update_available",
+                        update_version=latest,
+                        update_url=str(info["download_url"]),
+                    )
+                )
+                if tray_started:
+                    tray.notify(
+                        "Digital Keyboard Update Ready",
+                        f"Version v{latest} is ready. Open Digital Keyboard and click Update Now.",
+                    )
+        except Exception:
+            pass
+
+    threading.Thread(target=_check_updates_in_background, daemon=True).start()
     try:
         window.run()
     finally:

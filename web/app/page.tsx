@@ -17,10 +17,16 @@ import {
   triggerHaptic,
   useAppSettings,
 } from "@/lib/settings";
-import { useAgentSocket } from "@/lib/socket";
+import { getAgentHttpBaseUrl, useAgentSocket } from "@/lib/socket";
 import { useWakeLock } from "@/lib/useWakeLock";
 
 type TabId = "type" | "keys" | "shortcuts" | "trackpad" | "more";
+
+interface AvailableUpdateBanner {
+  latest_version: string;
+  download_url: string | null;
+  can_self_update: boolean;
+}
 
 const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: "type", label: "Type", icon: "⌨" },
@@ -45,6 +51,11 @@ export default function HomePage() {
   const [isTrackpadFullscreen, setIsTrackpadFullscreen] = useState<boolean>(false);
   const [heldModifiers, setHeldModifiers] =
     useState<Record<ModifierKeyName, boolean>>(INITIAL_MODIFIERS);
+  const [availableUpdate, setAvailableUpdate] =
+    useState<AvailableUpdateBanner | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  const [updatingLaptop, setUpdatingLaptop] = useState<boolean>(false);
+  const [updateBannerStatus, setUpdateBannerStatus] = useState<string | null>(null);
   const { settings, updateSettings } = useAppSettings();
 
   useEffect(() => {
@@ -58,6 +69,67 @@ export default function HomePage() {
   const socket = useAgentSocket({ onConnectionLost: handleConnectionLost });
 
   useWakeLock(socket.status === "connected");
+
+  // Silently check for newer GitHub Releases once connected so a top Update banner pops up automatically
+  useEffect(() => {
+    if (socket.status !== "connected" || !socket.sessionToken) return;
+    let cancelled = false;
+    const token = socket.sessionToken;
+    const timer = window.setTimeout(() => {
+      void fetch(`${getAgentHttpBaseUrl()}/api/update-check`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled || !data || !data.ok || !data.update_available || !data.latest_version) {
+            return;
+          }
+          setAvailableUpdate({
+            latest_version: String(data.latest_version),
+            download_url: typeof data.download_url === "string" ? data.download_url : null,
+            can_self_update: Boolean(data.can_self_update),
+          });
+        })
+        .catch(() => {
+          // Offline or unreachable — stay silent
+        });
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [socket.status, socket.sessionToken]);
+
+  const handleOneClickLaptopUpdate = useCallback(async () => {
+    if (!availableUpdate || updatingLaptop) return;
+    triggerHaptic(14);
+    if (!availableUpdate.can_self_update || !socket.sessionToken) {
+      if (availableUpdate.download_url) {
+        window.open(availableUpdate.download_url, "_blank", "noopener,noreferrer");
+      }
+      return;
+    }
+    setUpdatingLaptop(true);
+    setUpdateBannerStatus(`Downloading v${availableUpdate.latest_version} on your laptop…`);
+    try {
+      const resp = await fetch(`${getAgentHttpBaseUrl()}/api/update-apply`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${socket.sessionToken}` },
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.ok) {
+        setUpdateBannerStatus(
+          data.message || `Updating laptop to v${availableUpdate.latest_version}… it will restart shortly.`,
+        );
+      } else {
+        setUpdatingLaptop(false);
+        setUpdateBannerStatus(data?.message || "Could not start automatic update.");
+      }
+    } catch {
+      setUpdatingLaptop(false);
+      setUpdateBannerStatus("Network error starting laptop update.");
+    }
+  }, [availableUpdate, updatingLaptop, socket.sessionToken]);
 
   const toggleModifier = useCallback(
     (mod: ModifierKeyName) => {
@@ -133,6 +205,39 @@ export default function HomePage() {
         fullscreenActive ? "fixed inset-0 z-50 max-w-none" : "max-w-lg"
       }`}
     >
+      {/* Top Auto-Update Popup Banner (appears automatically when a newer release exists) */}
+      {!fullscreenActive && availableUpdate && !updateDismissed && (
+        <div
+          role="status"
+          aria-label="Update available banner"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-emerald-500/40 bg-emerald-950/90 px-3 py-2 text-xs text-emerald-100"
+        >
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {updateBannerStatus || `Update v${availableUpdate.latest_version} available!`}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              disabled={updatingLaptop}
+              onClick={() => void handleOneClickLaptopUpdate()}
+              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white active:scale-95 active:bg-emerald-500 disabled:opacity-60"
+            >
+              {updatingLaptop ? "Updating…" : "Update Now"}
+            </button>
+            {!updatingLaptop && (
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => setUpdateDismissed(true)}
+                className="rounded-md px-1.5 py-1 text-emerald-300/80 active:text-white"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Top status bar (hidden in Fullscreen Mode) */}
       {!fullscreenActive && (
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3.5 py-2">

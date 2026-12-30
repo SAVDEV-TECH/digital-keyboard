@@ -21,10 +21,22 @@ android {
         applicationId = "com.savdevtech.digitalkeyboard"
         minSdk = 24
         targetSdk = 35
-        versionCode = 640
-        versionName = "6.4.0"
+        versionCode = 650
+        versionName = "6.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_INSTALL", "true")
+        }
+        create("playstore") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_INSTALL", "false")
+        }
     }
 
     signingConfigs {
