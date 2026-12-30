@@ -54,7 +54,7 @@ jobs:
         run: |
           gradle assembleDirectRelease bundlePlaystoreRelease --stacktrace
           cp app/build/outputs/apk/direct/release/app-direct-release.apk "${RUNNER_TEMP}/DigitalKeyboard.apk"
-          cp app/build/outputs/bundle/playstore/release/app-playstore-release.aab "${RUNNER_TEMP}/DigitalKeyboard-playstore.aab"
+          cp app/build/outputs/bundle/playstoreRelease/app-playstore-release.aab "${RUNNER_TEMP}/DigitalKeyboard-playstore.aab"
           ls -lh "${RUNNER_TEMP}/DigitalKeyboard.apk" "${RUNNER_TEMP}/DigitalKeyboard-playstore.aab"
 
       - name: Upload Android build artifacts
