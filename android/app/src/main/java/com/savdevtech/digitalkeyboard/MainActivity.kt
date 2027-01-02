@@ -74,6 +74,10 @@ class MainActivity : AppCompatActivity() {
             handleUpdateNowTapped()
         }
 
+        binding.bluetoothModeButton.setOnClickListener {
+            startActivity(Intent(this, BluetoothHidActivity::class.java))
+        }
+
         binding.scanQrButton.setOnClickListener {
             hideStatus()
             val options = ScanOptions().apply {

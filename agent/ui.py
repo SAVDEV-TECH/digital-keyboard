@@ -38,11 +38,14 @@ class AgentWindow:
         tls_fingerprint: str = "",
         initial_prefer_https: bool = False,
         on_url_mode_change: Callable[[bool], None] | None = None,
+        on_active_url_change: Callable[[str], None] | None = None,
+        on_refresh_endpoints: Callable[[], list[dict[str, str]]] | None = None,
         on_open_downloads: Callable[[], None] | None = None,
         on_forget_all: Callable[[], int] | None = None,
         on_toggle_autostart: Callable[[bool], bool] | None = None,
         on_apply_update: Callable[[str], None] | None = None,
         initial_devices: list[str] | None = None,
+        initial_endpoints: list[dict[str, str]] | None = None,
         autostart_supported: bool = False,
         initial_autostart: bool = False,
         minimize_to_tray: bool = False,
@@ -51,13 +54,27 @@ class AgentWindow:
         import tkinter as tk
 
         self._tk = tk
-        self._http_url = url
-        self._https_url = https_url
+        self._endpoints: list[dict[str, str]] = list(initial_endpoints or [])
+        if not self._endpoints:
+            self._endpoints = [
+                {
+                    "label": "Local",
+                    "interface": "primary",
+                    "ip": "",
+                    "http_url": url,
+                    "https_url": https_url or "",
+                }
+            ]
+        self._selected_endpoint_idx = 0
+        self._http_url = self._endpoints[0].get("http_url") or url
+        self._https_url = self._endpoints[0].get("https_url") or https_url
         self._tls_fingerprint = tls_fingerprint
         self._on_disconnect = on_disconnect
         self._on_new_pin = on_new_pin
         self._on_stop = on_stop
         self._on_url_mode_change = on_url_mode_change
+        self._on_active_url_change = on_active_url_change
+        self._on_refresh_endpoints = on_refresh_endpoints
         self._on_open_downloads = on_open_downloads
         self._on_forget_all = on_forget_all
         self._on_toggle_autostart = on_toggle_autostart
@@ -68,11 +85,11 @@ class AgentWindow:
         self._pending_update_url: str = ""
         self._updating_now: bool = False
 
-        use_https_now = bool(initial_prefer_https and https_url)
-        initial_url = https_url if (use_https_now and https_url) else url
+        use_https_now = bool(initial_prefer_https and self._https_url)
+        initial_url = self._https_url if (use_https_now and self._https_url) else self._http_url
 
         self.root = tk.Tk()
-        self.root.title("Digital Keyboard Agent v6.5")
+        self.root.title("Digital Keyboard Agent v6.6")
         self.root.configure(bg="#09090b")
         self.root.resizable(False, False)
         self.root.protocol(
@@ -124,7 +141,7 @@ class AgentWindow:
         # Header
         self._header_label = tk.Label(
             container,
-            text="Digital Keyboard v6.5",
+            text="Digital Keyboard v6.6",
             font=("Segoe UI", 15, "bold"),
             fg="#f4f4f5",
             bg="#09090b",
@@ -176,7 +193,7 @@ class AgentWindow:
 
         tk.Label(
             container,
-            text="Scan on the same Wi-Fi or open:",
+            text="Works 100% offline · Wi-Fi, Hotspot, or USB Cable:",
             font=("Segoe UI", 9),
             fg="#a1a1aa",
             bg="#09090b",
@@ -190,6 +207,11 @@ class AgentWindow:
             bg="#09090b",
         )
         self._url_label.pack(anchor="center", pady=(2, 4))
+
+        # Multi-adapter switcher row (Wi-Fi / Hotspot / USB Cable + Refresh)
+        self._adapter_row = tk.Frame(container, bg="#09090b")
+        self._adapter_row.pack(anchor="center", pady=(0, 4))
+        self._render_adapter_buttons()
 
         self._tls_hint_label = tk.Label(
             container,
@@ -455,7 +477,46 @@ class AgentWindow:
         else:
             self._tls_hint_label.configure(text="")
 
-    def _handle_toggle_https(self) -> None:
+    def _render_adapter_buttons(self) -> None:
+        tk = self._tk
+        for child in self._adapter_row.winfo_children():
+            child.destroy()
+
+        for idx, ep in enumerate(self._endpoints[:3]):
+            is_selected = idx == self._selected_endpoint_idx
+            label = ep.get("label") or "Local"
+            tk.Button(
+                self._adapter_row,
+                text=label,
+                command=lambda i=idx: self._select_endpoint(i),
+                font=("Segoe UI", 8, "bold" if is_selected else "normal"),
+                fg="#ecfdf5" if is_selected else "#a1a1aa",
+                bg="#065f46" if is_selected else "#18181b",
+                activebackground="#047857",
+                activeforeground="#ffffff",
+                relief="flat",
+                padx=8,
+                pady=2,
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 4))
+
+        if self._on_refresh_endpoints is not None:
+            tk.Button(
+                self._adapter_row,
+                text="↻ Refresh IPs",
+                command=self._handle_refresh_endpoints,
+                font=("Segoe UI", 8),
+                fg="#38bdf8",
+                bg="#18181b",
+                activebackground="#27272a",
+                activeforeground="#7dd3fc",
+                relief="flat",
+                padx=7,
+                pady=2,
+                cursor="hand2",
+            ).pack(side="left")
+
+    def _apply_current_url(self) -> None:
         use_https = bool(self._https_var.get() and self._https_url)
         target_url = self._https_url if (use_https and self._https_url) else self._http_url
         self._qr_photo = self._build_qr_photo(target_url)
@@ -465,6 +526,60 @@ class AgentWindow:
             fg="#10b981" if use_https else "#38bdf8",
         )
         self._refresh_tls_hint(use_https)
+        if self._on_active_url_change is not None:
+            self._on_active_url_change(target_url)
+
+    def _select_endpoint(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self._endpoints):
+            return
+        self._selected_endpoint_idx = idx
+        ep = self._endpoints[idx]
+        self._http_url = ep.get("http_url") or self._http_url
+        self._https_url = ep.get("https_url") or None
+        self._render_adapter_buttons()
+        self._apply_current_url()
+        self._notice_label.configure(
+            text=f"Switched QR to {ep.get('label', 'Local')} ({ep.get('ip', '')}).",
+            fg="#38bdf8",
+        )
+
+    def _handle_refresh_endpoints(self) -> None:
+        if self._on_refresh_endpoints is None:
+            return
+        try:
+            fresh = self._on_refresh_endpoints()
+        except Exception:
+            fresh = []
+        if not fresh:
+            return
+        current_ip = (
+            self._endpoints[self._selected_endpoint_idx].get("ip")
+            if 0 <= self._selected_endpoint_idx < len(self._endpoints)
+            else ""
+        )
+        self._endpoints = fresh
+        new_idx = 0
+        for i, ep in enumerate(fresh):
+            if ep.get("label") == "USB Cable" and current_ip != ep.get("ip"):
+                # Prioritize newly plugged-in USB cable if user clicked Refresh after plugging in
+                new_idx = i
+                break
+            if ep.get("ip") == current_ip:
+                new_idx = i
+        self._selected_endpoint_idx = new_idx
+        ep = self._endpoints[new_idx]
+        self._http_url = ep.get("http_url") or self._http_url
+        self._https_url = ep.get("https_url") or None
+        self._render_adapter_buttons()
+        self._apply_current_url()
+        self._notice_label.configure(
+            text=f"Refreshed {len(fresh)} network {'adapter' if len(fresh) == 1 else 'adapters'} ({ep.get('label', 'Local')}).",
+            fg="#38bdf8",
+        )
+
+    def _handle_toggle_https(self) -> None:
+        use_https = bool(self._https_var.get() and self._https_url)
+        self._apply_current_url()
         if self._on_url_mode_change is not None:
             self._on_url_mode_change(use_https)
 

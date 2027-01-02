@@ -2,13 +2,14 @@
 <resources>
     <string name="app_name">Digital Keyboard</string>
     <string name="app_subtitle">Wireless Keyboard, Mouse &amp; Movie Remote for Windows</string>
-    <string name="scan_qr_button">Scan Laptop QR Code</string>
+    <string name="scan_qr_button">Scan Laptop QR Code (Wi-Fi / Hotspot / USB)</string>
+    <string name="bluetooth_mode_button">Bluetooth Mode (100% Offline · No Wi-Fi)</string>
     <string name="manual_hint">Or type laptop address (e.g. 192.168.1.25:8765)</string>
     <string name="connect_button">Connect</string>
     <string name="saved_laptops_title">SAVED LAPTOPS</string>
     <string name="no_saved_laptops">No laptops saved yet. Scan the QR code shown in DigitalKeyboard.exe on your Windows PC.</string>
-    <string name="how_to_title">HOW TO CONNECT (3 EASY STEPS)</string>
-    <string name="how_to_steps">1. Open DigitalKeyboard.exe on your Windows laptop.\n2. Put your phone and laptop on the same Wi-Fi or phone hotspot (pause any VPN).\n3. Tap Scan Laptop QR Code above and enter the 6-digit PIN once.</string>
+    <string name="how_to_title">WORKS 100% OFFLINE (4 WAYS TO CONNECT)</string>
+    <string name="how_to_steps">• Wi-Fi / Phone Hotspot: Put both on the same Wi-Fi or turn on Hotspot (mobile data can be OFF) and scan the QR code.\n• USB Cable: Plug in USB, turn on Android USB Tethering, click Refresh IPs on laptop, and scan.\n• Bluetooth Mode: Tap Bluetooth Mode above to type &amp; move the mouse on any PC/TV with zero Wi-Fi or Windows app!</string>
     <string name="get_windows_app">Get Windows App (Free)</string>
     <string name="privacy_policy">Privacy Policy</string>
     <string name="website_url">https://savdev-tech.github.io/digital-keyboard/</string>

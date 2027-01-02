@@ -979,7 +979,7 @@ def test_v6_1_zero_disk_movie_cast_relay_and_player_control():
                 await phone_ws.send(json.dumps({"type": "auth", "pin": "616161"}))
                 auth_msg = json.loads(await phone_ws.recv())
                 assert auth_msg["ok"] is True
-                assert auth_msg.get("agent_version") == "6.5.0"
+                assert auth_msg.get("agent_version") == "6.6.0"
                 token = auth_msg["token"]
                 headers = {"Authorization": f"Bearer {token}"}
 
@@ -1185,6 +1185,24 @@ def test_v6_5_windows_auto_updater_and_api_apply(tmp_path: Path):
     )
     assert apply_resp.status_code == 400
     assert "packaged windows" in apply_resp.json()["message"].lower()
+
+
+def test_v6_6_multi_adapter_usb_and_wifi_detection():
+    from main import classify_adapter_label, list_local_network_endpoints
+
+    assert classify_adapter_label("Remote NDIS based Internet Sharing Device", "192.168.137.1") == "USB Cable"
+    assert classify_adapter_label("Ethernet 2", "192.168.42.129") == "USB Cable"
+    assert classify_adapter_label("Wi-Fi", "192.168.1.25") == "Wi-Fi / Hotspot"
+    assert classify_adapter_label("wlan0", "10.0.0.12") == "Wi-Fi / Hotspot"
+    assert classify_adapter_label("Ethernet", "192.168.1.50") == "Ethernet"
+
+    endpoints = list_local_network_endpoints(8765, tls_port=8766)
+    assert len(endpoints) >= 1
+    first = endpoints[0]
+    assert first["http_url"].startswith("http://") and first["http_url"].endswith(":8765")
+    assert first["https_url"].startswith("https://") and first["https_url"].endswith(":8766")
+    assert first["label"]
+
 
 
 

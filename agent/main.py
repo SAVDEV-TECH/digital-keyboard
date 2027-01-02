@@ -45,7 +45,7 @@ from ui import UIEvent  # noqa: E402
 from updates import UpdateChecker  # noqa: E402
 
 
-AGENT_VERSION = "6.5.0"
+AGENT_VERSION = "6.6.0"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
 
@@ -84,6 +84,113 @@ def get_lan_ip() -> str:
         pass
 
     return "127.0.0.1"
+
+
+_IGNORED_IFACE_TOKENS = (
+    "loopback",
+    "vethernet",
+    "wsl",
+    "docker",
+    "br-",
+    "veth",
+    "vmnet",
+    "virtualbox",
+    "vbox",
+    "hyper-v",
+    "tailscale",
+    "wireguard",
+    "nordlynx",
+    "zerotier",
+    "teredo",
+    "isatap",
+)
+
+
+def classify_adapter_label(iface_name: str, ip: str) -> str:
+    """Return a layman-friendly label for a network adapter (USB Cable, Wi-Fi / Hotspot, Ethernet)."""
+    low = (iface_name or "").lower()
+    if (
+        any(tok in low for tok in ("rndis", "ndis", "usb", "android", "tether", "apple mobile"))
+        or ip.startswith("192.168.42.")
+        or ip.startswith("172.20.10.")
+    ):
+        return "USB Cable"
+    if any(tok in low for tok in ("wi-fi", "wifi", "wlan", "wireless", "airport")) or low.startswith("wl"):
+        return "Wi-Fi / Hotspot"
+    if any(tok in low for tok in ("ethernet", "eth", "enp", "lan")):
+        return "Ethernet"
+    short = (iface_name or "Local").strip()
+    return short[:18] if short else "Local"
+
+
+def list_local_network_endpoints(
+    port: int,
+    tls_port: int | None = None,
+) -> list[dict[str, str]]:
+    """List active local IPv4 addresses (Wi-Fi, Phone Hotspot, USB Tethering, Ethernet) for QR switching."""
+    primary_ip = get_lan_ip()
+    found: list[dict[str, str]] = []
+    seen_ips: set[str] = set()
+
+    try:
+        import psutil
+
+        addrs = psutil.net_if_addrs()
+        stats = psutil.net_if_stats()
+        for iface_name, addr_list in addrs.items():
+            low = iface_name.lower()
+            if any(tok in low for tok in _IGNORED_IFACE_TOKENS):
+                continue
+            st = stats.get(iface_name)
+            if st is not None and not st.isup:
+                continue
+            for addr in addr_list:
+                if getattr(addr, "family", None) != socket.AF_INET:
+                    continue
+                ip = str(addr.address or "").strip()
+                if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+                    continue
+                if ip in seen_ips:
+                    continue
+                seen_ips.add(ip)
+                found.append(
+                    {
+                        "label": classify_adapter_label(iface_name, ip),
+                        "interface": iface_name,
+                        "ip": ip,
+                        "http_url": f"http://{ip}:{port}",
+                        "https_url": f"https://{ip}:{tls_port}" if tls_port else "",
+                    }
+                )
+    except Exception:
+        pass
+
+    if primary_ip and primary_ip not in seen_ips and not primary_ip.startswith("127."):
+        found.insert(
+            0,
+            {
+                "label": classify_adapter_label("", primary_ip),
+                "interface": "primary",
+                "ip": primary_ip,
+                "http_url": f"http://{primary_ip}:{port}",
+                "https_url": f"https://{primary_ip}:{tls_port}" if tls_port else "",
+            },
+        )
+    elif primary_ip in seen_ips:
+        found.sort(key=lambda item: (0 if item["ip"] == primary_ip else 1, 0 if item["label"] == "USB Cable" else 1))
+
+    if not found:
+        fallback_ip = primary_ip or "127.0.0.1"
+        found.append(
+            {
+                "label": "Local",
+                "interface": "local",
+                "ip": fallback_ip,
+                "http_url": f"http://{fallback_ip}:{port}",
+                "https_url": f"https://{fallback_ip}:{tls_port}" if tls_port else "",
+            }
+        )
+    return found
 
 
 def render_qr_text(url: str) -> str:
@@ -1613,6 +1720,17 @@ def run_with_gui(
     if tray_started:
         agent.notifier.set_toast_handler(tray.notify)
 
+    def _on_active_url_change(new_url: str) -> None:
+        active_url_holder["url"] = new_url
+
+    def _refresh_endpoints() -> list[dict[str, str]]:
+        return list_local_network_endpoints(
+            port,
+            resolved_tls_port if tls_cert is not None else None,
+        )
+
+    initial_endpoints = _refresh_endpoints()
+
     window = AgentWindow(
         url=http_url,
         https_url=https_url,
@@ -1620,11 +1738,14 @@ def run_with_gui(
         initial_prefer_https=prefer_https,
         initial_pin=agent.auth.pin,
         initial_devices=[d.name for d in agent.auth.paired_devices],
+        initial_endpoints=initial_endpoints,
         autostart_supported=is_autostart_supported(),
         initial_autostart=is_autostart_enabled(),
         minimize_to_tray=tray_started,
         start_minimized=start_minimized and tray_started,
         on_url_mode_change=_on_url_mode_change,
+        on_active_url_change=_on_active_url_change,
+        on_refresh_endpoints=_refresh_endpoints,
         on_open_downloads=_open_downloads,
         on_disconnect=_disconnect,
         on_new_pin=_new_pin,

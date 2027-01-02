@@ -209,8 +209,8 @@ export type ClientMessage =
     }
   | { type: "ping" };
 
-export const WEB_APP_VERSION = "6.5.0";
-export const WEB_APP_SHORT_VERSION = "v6.5";
+export const WEB_APP_VERSION = "6.6.0";
+export const WEB_APP_SHORT_VERSION = "v6.6";
 
 export type AuthFailureReason = "invalid_pin" | "locked" | "invalid_token";
 

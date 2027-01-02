@@ -127,7 +127,7 @@
                         android:fontFamily="monospace"
                         android:paddingHorizontal="7dp"
                         android:paddingVertical="2dp"
-                        android:text="v6.5"
+                        android:text="v6.6"
                         android:textColor="@color/emerald_primary"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -162,6 +162,21 @@
                 android:textStyle="bold"
                 app:backgroundTint="@color/emerald_primary"
                 app:cornerRadius="14dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bluetoothModeButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="10dp"
+                android:text="@string/bluetooth_mode_button"
+                android:textAllCaps="false"
+                android:textColor="@color/emerald_primary"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/emerald_tint"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/emerald_primary"
+                app:strokeWidth="1dp" />
 
             <TextView
                 android:layout_width="match_parent"
